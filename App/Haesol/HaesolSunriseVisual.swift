@@ -43,7 +43,7 @@ import UIKit
     ).image { renderer in
       let alpha: [CGFloat] = [1, 0.94, 0.68, 0.18, 0]
       let stops: [CGFloat] = [0, 0.18, 0.34, 0.67, 1]
-      let components = alpha.flatMap { [CGFloat(1), 1, 1, $0] }
+      let components = alpha.flatMap { opacity -> [CGFloat] in [1, 1, 1, opacity] }
       guard
         let gradient = CGGradient(
           colorSpace: CGColorSpaceCreateDeviceRGB(), colorComponents: components,

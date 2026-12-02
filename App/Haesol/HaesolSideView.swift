@@ -192,16 +192,23 @@ private struct HaesolDialogueView: View {
     }
 
     private func dialoguePage(dayOff: HaesolDayOff?) -> HaesolStoryPage {
+        let next: () -> Void = { runtime.turnPage() }
+        let back: (() -> Void)?
+        if after {
+            back = nil
+        } else {
+            back = { runtime.cancelBriefing() }
+        }
         let skip: (() -> Void)?
         if dayOff != nil {
             skip = { dayPage = 0 }
         } else if !after && runtime.profile.cleared.contains(runtime.stage.id) {
-            skip = runtime.deploy
+            skip = { runtime.deploy() }
         } else {
             skip = nil
         }
         return HaesolStoryPage(stage: runtime.stage, after: after, index: runtime.archive.line,
-            replay: false, next: runtime.turnPage, back: after ? nil : runtime.cancelBriefing, skip: skip)
+            replay: false, next: next, back: back, skip: skip)
     }
 
     private func dayOffPage(_ story: HaesolDayOff, at index: Int) -> some View {
