@@ -5,6 +5,7 @@ final class HaesolPressureTests: XCTestCase {
   private struct Result {
     var outcome = "", elapsed = 0, kills = 0, peak = 0, hpAtTwoMinutes = -1, killsAtTwoMinutes = -1
     var median = 0, maximum = 0, samples = 0
+    var firstDrawDamage: Int?
   }
 
   private func replay(stage: Int, power: Int, speed: Int, moving: Bool, lateBuild: Bool) -> Result {
@@ -27,6 +28,9 @@ final class HaesolPressureTests: XCTestCase {
       let distance = max(1,b.player.distance(to:goal))
       b.advance(seconds:1.0/30,moveX:moving ? (goal.x-b.player.x)/distance:0,
                 moveY:moving ? (goal.y-b.player.y)/distance:0)
+      if stats.firstDrawDamage == nil {
+        stats.firstDrawDamage = b.effects.first { $0.kind == "draw" }?.damage
+      }
       if stats.hpAtTwoMinutes == -1, b.elapsed >= 120 {
         stats.hpAtTwoMinutes = Int(b.hp)
         stats.killsAtTwoMinutes = b.kills
@@ -59,7 +63,12 @@ final class HaesolPressureTests: XCTestCase {
     XCTAssertEqual(skilled.outcome,"won")
     XCTAssertEqual(upgraded.outcome,"won")
     XCTAssertEqual(passive.outcome,"lost")
-    XCTAssertGreaterThan(upgraded.kills,skilled.kills)
+    // 첫 정비 효과는 실제 첫 발도의 표시 피해와 같은 초반 동선에서의 생존·토벌로 확인한다.
+    // 후반 누적 토벌은 카드 선택과 남은 적에 따른 증원까지 달라져 두 판의 표적 수가 다르다.
+    XCTAssertEqual(skilled.firstDrawDamage,17)
+    XCTAssertEqual(upgraded.firstDrawDamage,21)
+    XCTAssertGreaterThan(upgraded.hpAtTwoMinutes,skilled.hpAtTwoMinutes)
+    XCTAssertGreaterThanOrEqual(upgraded.killsAtTwoMinutes,skilled.killsAtTwoMinutes)
     XCTAssertEqual(build.outcome,"won")
     XCTAssertNotEqual(build.kills,upgraded.kills)
   }
