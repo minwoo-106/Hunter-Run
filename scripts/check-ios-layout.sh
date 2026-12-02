@@ -23,8 +23,11 @@ python3 scripts/run-bounded.py --timeout 90 -- xcrun simctl boot "$DEVICE_ID" ||
 python3 scripts/run-bounded.py --timeout 180 -- xcrun simctl bootstatus "$DEVICE_ID" -b
 status=0
 UI_SCOPE=()
-if [ "${1:-}" = "growth-experience" ]; then
+if [ "${1:-}" = "growth-experience" ] || [ "${1:-}" = "haesol" ]; then
   UI_SCOPE=(-only-testing:HunterRunUITests/GrowthExperienceUITests -only-testing:HunterRunUITests/CombatReleaseUITests -only-testing:HunterRunUITests/HomeLayoutTests/testHomeFitsScreen)
+fi
+if [ "${1:-}" = "haesol" ]; then
+  UI_SCOPE+=(-only-testing:HunterRunUITests/HaesolSideUITests)
 fi
 if [ "${1:-}" = "workout-v2" ]; then
   UI_SCOPE=(
@@ -133,7 +136,7 @@ xcrun simctl launch "$DEVICE_ID" com.hunterrun.demo --ui-testing-skip-title --ui
 sleep 3
 xcrun simctl io "$DEVICE_ID" screenshot build/Home-layout.png || true
 if [ "$status" -eq 0 ]; then
-if [ "${1:-}" = "growth-experience" ]; then
+if [ "${1:-}" = "growth-experience" ] || [ "${1:-}" = "haesol" ]; then
   mkdir -p build/growth-motion
   for rank in D C B A S; do
     xcrun simctl terminate "$DEVICE_ID" com.hunterrun.demo || true
@@ -217,7 +220,7 @@ if [ -n "$SMALL_DEVICE_ID" ] && [ "$SMALL_DEVICE_ID" != "$DEVICE_ID" ]; then
   if [ "${1:-}" = "facilities" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
   if [ "${1:-}" = "defense" ] || [ "${1:-}" = "progress-guidance" ] || [ "${1:-}" = "combat" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
   if [ "${1:-}" = "transitions" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
-  if [ "${1:-}" = "growth-experience" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
+  if [ "${1:-}" = "growth-experience" ] || [ "${1:-}" = "haesol" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
   if [ "${1:-}" = "workout-v2" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
   if [ "${1:-}" = "album" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
   if [ "${1:-}" = "operator-life" ] || [ "${1:-}" = "operator-chat" ]; then SMALL_SCOPE=("${UI_SCOPE[@]}"); fi
