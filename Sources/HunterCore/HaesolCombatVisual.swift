@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// 적이 실제로 겨냥한 선분 내부에만 화살촉을 놓는다. 표적 바로 앞은 비워 둔다.
 public struct HaesolWarningPath {
