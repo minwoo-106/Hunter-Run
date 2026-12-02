@@ -1,0 +1,1713 @@
+import Foundation
+
+/// 좌표는 논리 포인트이며 화면 오른쪽과 아래쪽이 양의 방향이다.
+public struct HaesolPoint: Codable, Equatable {
+  public var x: Double
+  public var y: Double
+  public init(x: Double, y: Double) {
+    self.x = x
+    self.y = y
+  }
+  static let zero = HaesolPoint(x: 0, y: 0)
+  func distance(to p: Self) -> Double { hypot(x - p.x, y - p.y) }
+  func squaredDistance(to p: Self) -> Double { (x-p.x)*(x-p.x)+(y-p.y)*(y-p.y) }
+  func offset(_ dx: Double, _ dy: Double) -> Self { Self(x: x + dx, y: y + dy) }
+  func toward(_ p: Self, by length: Double) -> Self {
+    let d = distance(to: p)
+    guard d > 0.0001 else { return self }
+    return offset((p.x - x) * length / d, (p.y - y) * length / d)
+  }
+  func distanceToLine(_ a: Self, _ b: Self) -> Double {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / max(0.0001, dx * dx + dy * dy)))
+    return distance(to: a.offset(t * dx, t * dy))
+  }
+}
+
+public struct HaesolEnemy: Codable, Identifiable {
+  public let id: Int
+  public let kind: String
+  public var position: HaesolPoint
+  public var hp, maxHP, radius: Double
+  public var warningTarget: HaesolPoint?
+  var attackAt, chargeUntil, stunnedUntil, mark: Double
+  var phase = 0.0
+  var embedded = 0
+  var markAngle = 0.0
+  var crossingExit: HaesolPoint?
+  var crossingDeadline: Double?
+  var burningKnotUntil: Double?
+  var quakeBurnUntil: Double?
+  var emberNetUntil: Double?
+  var lastMeteorSalvo: Int?
+  var meteorSalvoHits: Int?
+  var lastLensSalvo: Int?
+  var lensSalvoHits: Int?
+}
+
+public struct HaesolTerrain: Codable, Identifiable {
+  public let id: Int
+  public let kind: String
+  public let center: HaesolPoint
+  public let width, height: Double
+  public var closed: Bool
+  public var warning = false
+  var nextChange = 0.0
+  func contains(_ point: HaesolPoint, margin: Double) -> Bool {
+    abs(point.x - center.x) < width / 2 + margin && abs(point.y - center.y) < height / 2 + margin
+  }
+}
+
+public struct HaesolHit: Codable, Identifiable {
+  public let id: Int
+  public let kind: String
+  public internal(set) var from: HaesolPoint
+  public internal(set) var to: HaesolPoint
+  public fileprivate(set) var radius: Double
+  public let damage: Int
+  public var remaining: Double
+  public let lifetime: Double
+  public var targetID: Int? = nil
+  public var flame: Bool? = nil
+  var knotAnchorID: Int? = nil
+}
+public struct HaesolDrop: Codable, Identifiable {
+  public let id: Int
+  public var position: HaesolPoint
+  public var value: Int
+  var coins: Int?
+  public var currencyValue: Int { coins ?? 0 }
+}
+public struct HaesolCard: Codable, Equatable, Identifiable {
+  public let id, title, detail: String
+}
+
+private struct HaesolDelayedAttack: Codable {
+  var kind: String
+  var start, end: HaesolPoint
+  var due, damage, radius: Double
+  var targetID: Int? = nil
+  var linkedID: Int? = nil
+  var knifeForm: String? = nil
+  var flightStep: Int? = nil
+  var struck: [Int]? = nil
+  var visualID: Int? = nil
+  var lastPoint: HaesolPoint? = nil
+  var traceKind: String? = nil
+}
+private struct HaesolRandom: Codable {
+  var state: UInt64
+  mutating func fraction() -> Double {
+    state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+    return Double(state >> 11) / 9_007_199_254_740_992
+  }
+}
+
+public struct HaesolBattle: Codable {
+  public let stageID, difficulty: Int
+  public let duration, worldWidth, worldHeight: Double
+  public private(set) var elapsed = 0.0
+  public private(set) var player: HaesolPoint
+  public private(set) var hp, maxHP: Double
+  public private(set) var enemies: [HaesolEnemy] = []
+  public private(set) var terrain: [HaesolTerrain] = []
+  public private(set) var effects: [HaesolHit] = []
+  public private(set) var drops: [HaesolDrop] = []
+  private var recoveredCoins: Int?
+  public var salvageCollected: Int { recoveredCoins ?? 0 }
+  public private(set) var cards: [HaesolCard] = []
+  public private(set) var skills: [String: Int]
+  public private(set) var passives: [String: Int] = [:]
+  public private(set) var awakenings: [String: String] = [:]
+  public private(set) var kills = 0, battleLevel = 1, xp = 0, stones = 0, escortCount = 0
+  public private(set) var eliteKills = 0
+  public private(set) var outcome = "playing"
+  public private(set) var paused = false
+  public private(set) var sunUsed = false
+  public var sunReady: Bool {
+    !sunUsed && (hasSun || stageID > 24 || (stageID == 24 && elapsed >= duration * 0.75))
+  }
+  public var nextXP: Int { 2 + battleLevel }
+  public var isFinalTargetDefeated: Bool { targetDefeated }
+  public var currentChapter: Int { (stageID - 1) / 6 + 1 }
+  private var random: HaesolRandom
+  private let pool: [String], starter: String, training: Int, speedTraining: Int
+  private let hasSun: Bool
+  private var learnedFlame: Bool?
+  public var hasFlame: Bool { stageID > 6 || learnedFlame == true }
+  private var nextID = 1
+  private var fixedTime = 0.0, nextSpawn = 0.0, nextAlly = 12.0, safeUntil = 0.0
+  private var nextCrossing: Double?
+  private var nextFront: Double?
+  private var nextHordeCoin: Double?
+  // 첫 작전에서 조작을 익힌 뒤, 각 작전의 후반 40% 동안 포위 병력이 증원된다.
+  private var frontStrength: Double {
+    stageID == 1 ? 0 : min(1, max(0, (elapsed / duration - 0.60) / 0.17))
+  }
+  static let maximumHordeSize = 210
+  private var fieldCapacity: Int { 58 + Int(Double(Self.maximumHordeSize - 58) * frontStrength) + difficulty * 8 }
+  public var strikeBonus: Double { bladeTrainingBonus + Double(powerBonus) * 1.5 }
+  public var damageReduction: Double { Double(passives["brace"] ?? 0) * 0.12 }
+  public var reachBonus: Double { Double(passives["magnet"] ?? 0) * 35 }
+
+  private var nextSkill: [String: Double] = [:]
+  private var delayed: [HaesolDelayedAttack] = []
+  private var direction = HaesolPoint(x: 1, y: 0), previousAttack: HaesolPoint
+  private var walked = 0.0, allySequence = 0, eliteCount = 0, powerBonus = 0
+  private var decoy: HaesolPoint?, decoyUntil = 0.0
+  private var wisps: [HaesolPoint]?
+  private var wispIDs: [Int]?
+  private var nextWispShot: [Double]?
+  private var bossSpawned = false, targetDefeated = false
+  private var carriedOffers:[String]?
+  private var passiveHintShown = false
+  private var xpChoice = false
+  private var postponedLevel = -1
+  private var lastPriorityID: Int?, lastPriorityHit = 0
+  private var volleyTarget: Int?
+  private static let orbitAuraRadius = 235.0
+  private var orbitAuraID: Int?
+  private var orbitBurnDue: Double?
+  private var lastRestPoint: HaesolPoint
+
+  public static let skillIDs = [
+    "draw", "orbit", "knife", "stake", "crescent", "smash", "lure", "sunpin", "guardblade",
+    "sunset",
+  ]
+  private static let names = [
+    "불씨 발도", "불꽃 회오리", "작열 비도", "홍염 사자", "귀환 화염구", "용암 쇄격", "도깨비불", "태양 렌즈", "광휘검", "낙일 투하",
+  ]
+  private static let descriptions = [
+    "불붙은 검기가 앞쪽의 적을 한꺼번에 벱니다.", "발밑에서 솟은 불꽃이 한 바퀴 휘돌며 적을 덮칩니다.", "사거리 안의 가장 강한 적에게 칼을 던집니다.",
+    "해솔 곁에서 불꽃 사자가 뛰쳐나가 앞을 가로막은 적을 차례로 덮칩니다.", "화염구가 적을 뚫고 돌아옵니다. 옆으로 움직이면 돌아오는 길이 바뀝니다.",
+    "전방의 지면을 내리쳐 한 줄기 용암 균열을 냅니다.", "도깨비불이 적을 찾아 날아다니며 불씨를 쏩니다. 단계마다 한 마리씩 늘어납니다.",
+    "적 위에 태양 렌즈를 띄워 빛이 한 점에 모이는 순간 지면을 태웁니다.", "가까운 적을 베고, 마도탄이 날아오면 쳐낸 뒤 시전자를 맞힙니다.", "단계만큼 작은 태양들이 떨어지며 주변을 휩씁니다.",
+  ]
+  public static let passiveIDs = ["afterimage", "focus", "resonance", "silk", "brace", "magnet"]
+  private static let passiveNames = ["잔상 보법", "약점 간파", "공명석", "마력 실", "강철 호흡", "결정 공명"]
+  private static let passiveDescriptions = [
+    "이동한 뒤 이전 검로에 잔상을 남깁니다.", "같은 적을 반복 공격하면 더 강하게 타격합니다.", "여럿을 맞히면 마지막 적 주변에 파문이 번집니다.",
+    "속박과 둔화가 더 오래 지속됩니다.", "단계마다 받는 피해가 12% 줄어듭니다.", "단계마다 경험치 결정과 금화를 끌어오는 범위가 35 늘어납니다.",
+  ]
+  private static let steelTechniques: [String: (String, String)] = [
+    "draw": ("발도", "검을 뽑아 전방의 적을 한 줄로 벱니다."),
+    "orbit": ("회전검", "몸을 한 바퀴 돌려 가까이 붙은 적을 벱니다."),
+    "knife": ("비도", "사거리 안의 가장 강한 적에게 칼을 던집니다."),
+    "echo": ("되베기", "지나간 검로를 거슬러 한 번 더 벱니다."),
+    "duel": ("일점 발도", "검흔이 남은 적의 측면을 베면 추가 피해를 줍니다."),
+    "ripple": ("파문검", "둘 이상 맞히면 바깥으로 파문이 한 번 더 퍼집니다."),
+    "twin": ("쌍륜검", "지나온 자리에서 두 번째 검이 회전합니다."),
+    "pursuit": ("추혼 비도", "박힌 비도가 적의 공격 동작에서 빠져나옵니다."),
+    "thread": ("실매듭", "두 적 사이로 당긴 실이 지나가는 적을 붙듭니다.")
+  ]
+  public static func skillName(_ id: String, hasFlame: Bool = true) -> String {
+    if !hasFlame, let steel = steelTechniques[id] { return steel.0 }
+    if let i = skillIDs.firstIndex(of: id) { return names[i] }
+    return recipes.first { $0.result == id }?.name ?? id
+  }
+  public static func passiveName(_ id: String) -> String {
+    passiveIDs.firstIndex(of: id).map { passiveNames[$0] } ?? id
+  }
+  public static var awakeningGuide:
+    [(skill: String, passive: String, title: String, detail: String)]
+  {
+    recipes.map { ($0.skill, $0.passive, $0.name, $0.detail) }
+  }
+  public static func awakeningGuide(hasFlame: Bool) -> [(skill: String, passive: String, title: String, detail: String)] {
+    recipes.map { ($0.skill, $0.passive, skillName($0.result, hasFlame: hasFlame),
+                   hasFlame ? $0.detail : steelTechniques[$0.result]?.1 ?? $0.detail) }
+  }
+  public static func skillDescription(_ id: String, hasFlame: Bool) -> String? {
+    if !hasFlame, let steel = steelTechniques[id] { return steel.1 }
+    return skillIDs.firstIndex(of: id).map { descriptions[$0] } ?? recipes.first { $0.result == id }?.detail
+  }
+  private struct Recipe {
+    var skill, passive, result, name, detail: String
+    init(_ skill: String, _ passive: String, _ result: String, _ name: String, _ detail: String) {
+      self.skill = skill
+      self.passive = passive
+      self.result = result
+      self.name = name
+      self.detail = detail
+    }
+  }
+  private static let recipes: [Recipe] = [
+    .init("draw", "afterimage", "echo", "잔불 되베기", "첫 검기가 사라지기 전에 세 번 더 방향을 틀어 연달아 벱니다."),
+    .init("orbit", "resonance", "ripple", "솟구치는 홍염", "해솔의 발밑에 넓은 불길이 깔립니다. 이동할 때도 발밑을 따라오며 범위 안의 적을 계속 태웁니다."),
+    .init("knife", "focus", "pursuit", "심지 파열", "여러 비도가 서로 다른 궤적으로 퍼져 각자 지나간 적을 꿰뚫습니다."),
+    .init("knife", "silk", "thread", "불실 매듭", "비도가 꽂힌 적 주위에 불실을 걸어 움직임을 묶고, 묶인 적을 계속 태웁니다."),
+    .init("stake", "silk", "triangle", "쌍사자 협공", "거대한 사자 둘이 양쪽 위에서 뛰어듭니다. 해솔이 서 있던 자리에서 교차해 반대편까지 적을 휩씁니다."),
+    .init("stake", "resonance", "chain", "사자후", "해솔 곁에 선 사자가 포효해 전방의 적을 밀어냅니다."),
+    .init("crescent", "afterimage", "crosswind", "화염방사", "땅에 고정된 마법진이 한 방향으로 불길을 내뿜어 적을 밀어냅니다."),
+    .init("crescent", "focus", "moonpierce", "홍련 관통", "거대한 불덩이가 돌아오지 않고 전장 끝까지 굴러가며 적을 꿰뚫습니다."),
+    .init("smash", "resonance", "quake", "지각 분출", "넓은 균열이 한 줄로 뻗고 2초 동안 지면에 남아 그 위를 지나는 적을 태웁니다."),
+    .init("lure", "silk", "snare", "잿불 그물", "도깨비불 열 마리가 흩어져 커다란 그물로 적의 발을 묶습니다."),
+    .init("sunpin", "resonance", "starfall", "햇살 소나기", "해솔 사방의 다섯 곳에 거대한 렌즈를 띄워 넓은 지면을 차례로 태웁니다. 빛이 겹친 자리의 적은 소나기에 두 번까지 맞습니다."),
+    .init("guardblade", "focus", "mirror", "프리즘 반격", "평소에는 한 적을 벱니다. 마도탄을 막는 순간 시전자를 향해 빛을 되쏘아 경로에 선 적까지 꿰뚫습니다."),
+    .init("sunset", "resonance", "corona", "일몰 붕괴", "거대 운석 열두 개가 여러 지점에 잇따라 떨어집니다."),
+  ]
+  public init(
+    stageID: Int, difficulty: Int, availableSkills: [String], startingSkill: String, training: Int,
+    seed: UInt64, speedTraining: Int = 0, hasSun: Bool = false, hasFlame: Bool = false
+  ) {
+    let stage = max(1, min(36, stageID))
+    self.stageID = stage
+    self.difficulty = max(0, min(2, difficulty))
+    duration = stage % 6 == 0 ? 900 : 600
+    let chapter = (stage - 1) / 6 + 1
+    worldWidth = 2300 + Double(chapter) * 120
+    worldHeight = 1470 + Double(chapter) * 90
+    let start = HaesolPoint(x: worldWidth * 0.5, y: worldHeight * 0.5)
+    player = start
+    previousAttack = start
+    lastRestPoint = start
+    self.training = min(100, max(0, training))
+    self.speedTraining = min(100, max(0, speedTraining))
+    self.hasSun = hasSun
+    self.learnedFlame = hasFlame
+    maxHP = 100 + Double(self.training) * 2.5
+    hp = maxHP
+    let allowed = Self.skillIDs.filter(availableSkills.contains)
+    pool = allowed.isEmpty ? ["draw"] : allowed
+    starter = pool.contains(startingSkill) ? startingSkill : pool[0]
+    skills = [starter: 1]
+    random = HaesolRandom(state: seed)
+    for row in 1...3 {
+      for column in 1...5 {
+        let position = HaesolPoint(
+          x: worldWidth * Double(column) / 6 + Double((stage * 37 + row * 19) % 85 - 42),
+          y: worldHeight * Double(row) / 4 + Double((stage * 11 + column * 21) % 60 - 30))
+        if position.distance(to: start) < 130 { continue }
+        let shutter = (row + column + stage) % 3 == 0
+        let horizontal = (row + column + chapter) % 2 == 0
+        terrain.append(
+          HaesolTerrain(
+            id: row * 10 + column, kind: shutter ? "shutter" : "pillar", center: position,
+            width: shutter ? (horizontal ? 174 : 26) : 64,
+            height: shutter ? (horizontal ? 26 : 174) : 80, closed: !shutter))
+      }
+    }
+  }
+  public mutating func setPaused(_ value: Bool) { paused = value }
+  public static func currentAwakeningID(_ id:String) -> String {
+    switch id {
+    case "duel": return "echo"
+    case "twin": return "ripple"
+    default: return id
+    }
+  }
+  public mutating func restoreFlame(unlocked: Bool) {
+    if unlocked { learnedFlame = true }
+    let retired = ["stake","triangle","chain","chainSpark","furnacePulse","furnaceBed","heatRing"]
+    effects.removeAll { retired.contains($0.kind) || $0.kind == "lionClash" || ($0.kind == "lionFlank" && $0.radius == 25) }
+    delayed.removeAll { retired.contains($0.kind) || $0.kind == "lionClash" || $0.kind == "spiralStep" }
+    effects.removeAll { $0.kind == "spiralBurn" || ($0.kind == "ripple" && $0.lifetime == 3 && $0.id != orbitAuraID) }
+    if let id = orbitAuraID, let index = effects.firstIndex(where:{ $0.id == id && $0.kind == "ripple" }) {
+      effects[index].radius = Self.orbitAuraRadius
+    }
+    nextSkill.removeValue(forKey:"triangle")
+    nextSkill.removeValue(forKey:"chain")
+    cards = cards.map { card in
+      let id = card.id
+      if id == "stake" {
+        return HaesolCard(id:id,title:Self.skillName(id)+" "+String((skills[id] ?? 0)+1)+"단계",
+                          detail:Self.skillDescription(id,hasFlame:hasFlame) ?? card.detail)
+      }
+      if ["awaken.ripple","awaken.triangle","awaken.chain","awaken.quake","awaken.snare","awaken.starfall","awaken.corona"].contains(id) {
+        let form = String(id.dropFirst(7))
+        return HaesolCard(id:id,title:Self.skillName(form,hasFlame:hasFlame),detail:"각성 · "+(Self.skillDescription(form,hasFlame:hasFlame) ?? card.detail))
+      }
+      if Self.passiveIDs.contains(id), ["태양로","삼각 화로","도화선","잿불 말뚝"].contains(where:card.detail.contains),
+         let divider = card.detail.range(of:" · "),
+         let recipe = Self.recipes.first(where:{ $0.passive == id && skills[$0.skill] != nil && awakenings[$0.skill] == nil }) {
+        let hint = Self.skillName(recipe.skill,hasFlame:hasFlame)+" → "+Self.skillName(recipe.result,hasFlame:hasFlame)
+        return HaesolCard(id:id,title:card.title,detail:String(card.detail[..<divider.lowerBound])+" · "+hint)
+      }
+      return card
+    }
+    for (skill,old,replacement) in [("draw","duel","echo"),("orbit","twin","ripple")] {
+      if awakenings[skill] == old { awakenings[skill] = replacement }
+      if cards.contains(where:{ $0.id == "awaken."+old }) {
+        guard let recipe = Self.recipes.first(where:{ $0.result == replacement }) else { continue }
+        carriedOffers = Array(Set((carriedOffers ?? [])+[replacement])).sorted()
+        let updated = HaesolCard(id:"awaken."+replacement,title:Self.skillName(replacement,hasFlame:hasFlame),
+                                 detail:"각성 · "+(Self.skillDescription(replacement,hasFlame:hasFlame) ?? recipe.detail))
+        if cards.contains(where:{ $0.id == updated.id }) {
+          cards.removeAll { $0.id == "awaken."+old }
+        } else if let index = cards.firstIndex(where:{ $0.id == "awaken."+old }) { cards[index] = updated }
+      }
+    }
+    for i in effects.indices where effects[i].flame == nil { effects[i].flame = hasFlame }
+  }
+}
+
+extension HaesolBattle {
+  private mutating func identifier() -> Int {
+    defer { nextID += 1 }
+    return nextID
+  }
+  private mutating func emit(
+    _ kind: String, _ from: HaesolPoint, _ to: HaesolPoint, radius: Double, damage: Double = 0,
+    life: Double = 0.24, targetID: Int? = nil, knotAnchorID: Int? = nil
+  ) {
+    let id = identifier()
+    effects.append(
+      HaesolHit(
+        id: id, kind: kind, from: from, to: to, radius: radius, damage: Int(damage.rounded()),
+        remaining: life, lifetime: life, targetID: targetID, flame: hasFlame, knotAnchorID: knotAnchorID))
+  }
+  private func bound(_ point: HaesolPoint, margin: Double) -> HaesolPoint {
+    .init(
+      x: min(worldWidth - margin, max(margin, point.x)),
+      y: min(worldHeight - margin, max(margin, point.y)))
+  }
+  private func obstructed(_ point: HaesolPoint, radius: Double) -> Bool {
+    terrain.contains { $0.closed && $0.contains(point, margin: radius) }
+  }
+  private func walk(from start: HaesolPoint, delta: HaesolPoint, radius: Double) -> HaesolPoint {
+    var p = start
+    let x = bound(p.offset(delta.x, 0), margin: radius)
+    if !obstructed(x, radius: radius) { p = x }
+    let y = bound(p.offset(0, delta.y), margin: radius)
+    if !obstructed(y, radius: radius) { p = y }
+    return p
+  }
+  /// 백그라운드 경과 시간은 재생하지 않는다. 카드 및 일시정지 중에는 남은 프레임도 소비하지 않는다.
+  @discardableResult public mutating func advance(seconds: Double, moveX: Double, moveY: Double)
+    -> [HaesolHit]
+  {
+    guard !paused, cards.isEmpty, outcome == "playing", seconds.isFinite, seconds > 0 else {
+      return []
+    }
+    let firstID = nextID
+    let x = moveX.isFinite ? max(-1, min(1, moveX)) : 0
+    let y = moveY.isFinite ? max(-1, min(1, moveY)) : 0
+    let norm = max(1, hypot(x, y))
+    fixedTime += min(seconds, 0.25)
+    let tick = 1.0 / 30
+    while fixedTime + 1e-10 >= tick {
+      fixedTime = max(0, fixedTime - tick)
+      step(tick, .init(x: x / norm, y: y / norm))
+      if outcome != "playing" || !cards.isEmpty {
+        fixedTime = 0
+        break
+      }
+    }
+    return effects.filter { $0.id >= firstID }
+  }
+  @discardableResult public mutating func castSun(at requested: HaesolPoint? = nil) -> [HaesolHit] {
+    guard !paused, cards.isEmpty, outcome == "playing", sunReady else { return [] }
+    let blastRadius = 945.0
+    let aim: HaesolPoint
+    if let requested, requested.x.isFinite, requested.y.isFinite {
+      aim = requested
+    } else {
+      var best = player.offset(direction.x * 100, direction.y * 100)
+      var bestCount = 0
+      for candidate in enemies where candidate.position.distance(to: player) <= 425 {
+        let center = candidate.position
+        let count = enemies.filter { $0.position.distance(to: center) <= blastRadius + $0.radius }.count
+        if count > bestCount { best = center; bestCount = count }
+      }
+      aim = best
+    }
+    let center = bound(player.toward(aim, by: min(425, player.distance(to: aim))), margin: 0)
+    sunUsed = true
+    emit("sunBeam", center.offset(0, -350), center, radius: blastRadius, life: 0.46)
+    delayed.append(
+      .init(
+        kind: "sun", start: center, end: center, due: elapsed + 0.46,
+        damage: 350 + Double(training) * 8, radius: blastRadius))
+    return Array(effects.suffix(1))
+  }
+  private mutating func step(_ dt: Double, _ input: HaesolPoint) {
+    elapsed = min(duration, elapsed + dt)
+    for i in effects.indices {
+      effects[i].remaining -= dt
+      if effects[i].id == orbitAuraID, effects[i].remaining <= 0 {
+        effects[i].remaining += effects[i].lifetime
+      }
+      if effects[i].kind == "thread", let anchor = effects[i].knotAnchorID {
+        if let boundEnemy = enemies.first(where: { $0.id == effects[i].targetID }) {
+          effects[i].to = boundEnemy.position
+          effects[i].from = enemies.first(where: { $0.id == anchor })?.position ?? boundEnemy.position
+        } else { effects[i].remaining = 0 }
+      }
+      if effects[i].kind == "knife", let target = effects[i].targetID,
+        let enemy = enemies.first(where: { $0.id == target })
+      {
+        effects[i].to = enemy.position
+        if effects[i].lifetime - effects[i].remaining < HaesolKnifeFlight.windup {
+          effects[i].from = player
+        }
+      }
+    }
+    effects.removeAll { $0.remaining <= 0 }
+    if effects.count > 140 {
+      var excess = effects.count - 140
+      effects.removeAll { effect in
+        guard excess > 0, effect.kind == "hit" || effect.kind == "kill" else { return false }
+        excess -= 1
+        return true
+      }
+      effects.removeAll { effect in
+        guard excess > 0 else { return false }
+        switch effect.kind {
+        case "sun","sunBeam","ripple","lure","crosswind","worldRoll","quakeBed","lionCharge","lionFlank",
+             "lionRoar","thread","solarDrop","mark","lanceFall",
+             "allyShield","allyArrow","allyMage","allyHeal": return false
+        default: break
+        }
+        excess -= 1
+        return true
+      }
+    }
+    let rest = hypot(input.x, input.y) < 0.02
+    if rest {
+      lastRestPoint = player
+    } else {
+      direction = .zero.toward(input, by: 1)
+      let previous = player
+      player = walk(
+        from: player, delta: .init(x: input.x * 154 * dt, y: input.y * 154 * dt), radius: 13)
+      walked += previous.distance(to: player)
+    }
+    updateWisps(dt)
+    updateTerrain()
+    if elapsed >= nextSpawn { spawnWave() }
+    if frontStrength > 0, elapsed >= (nextFront ?? 0) { spawnFronts() }
+    runDelayed()
+    updateEnemies(dt)
+    if hp <= 0 {
+      outcome = "lost"
+      return
+    }
+    updateOrbitAura()
+    fireSkills()
+    if stageID == 36 {
+      // 각 통로를 순서대로 확보한다. 살아서 마지막 통로까지 버텨야 네 번째 신호가 넘어간다.
+      let count = min(4, Int((elapsed + 0.00001) / (duration / 4)))
+      if count > escortCount {
+        escortCount = count
+        emit("escort", player, player, radius: 80, life: 1)
+      }
+    }
+    support()
+    collect()
+    if elapsed >= duration - 1e-7 {
+      elapsed = duration
+      outcome = (stageID == 36 ? escortCount == 4 : targetDefeated) ? "won" : "lost"
+      return
+    }
+    proposeCards()
+  }
+  private mutating func updateTerrain() {
+    for i in terrain.indices where terrain[i].kind == "shutter" {
+      let piece = terrain[i]
+      if piece.warning && elapsed >= piece.nextChange {
+        // 해솔이 문 아래에 있을 때는 통과 후 닫는다.
+        if piece.contains(player, margin: 18) { continue }
+        terrain[i].warning = false
+        terrain[i].closed = true
+        terrain[i].nextChange = elapsed + 5
+        emit(
+          "shutter", piece.center, piece.center, radius: max(piece.width, piece.height) / 2,
+          life: 0.6)
+        let targets = enemies.filter { piece.contains($0.position, margin: $0.radius) }.map(\.id)
+        for id in targets {
+          if let j = enemies.firstIndex(where: { $0.id == id }) {
+            enemies[j].position =
+              piece.width > piece.height
+              ? enemies[j].position.offset(0, piece.height / 2 + enemies[j].radius + 4)
+              : enemies[j].position.offset(piece.width / 2 + enemies[j].radius + 4, 0)
+          }
+          hit(id, damage: 42, source: piece.center, stun: 0.8)
+        }
+      } else if piece.closed && elapsed >= piece.nextChange {
+        terrain[i].closed = false
+        terrain[i].nextChange = elapsed + 9
+      } else if !piece.warning && !piece.closed && elapsed >= piece.nextChange
+        && piece.contains(player, margin: 35)
+      {
+        terrain[i].warning = true
+        terrain[i].nextChange = elapsed + 0.65
+      }
+    }
+  }
+  private mutating func spawnWave() {
+    nextSpawn = elapsed + max(0.72, 2.25 - elapsed / duration - challengePressure * 0.20)
+    if !bossSpawned && elapsed >= duration - 110 {
+      bossSpawned = true
+      spawn("boss")
+    }
+    let dueElite =
+      eliteCount == 0 ? 215.0 : (stageID % 6 == 0 && eliteCount == 1 ? 505.0 : Double.infinity)
+    if elapsed >= dueElite {
+      eliteCount += 1
+      spawn("elite")
+    }
+    let formation = currentFormation
+    // 측면 공세 중에는 일반 추격대를 한 무리씩 보낸다. 사방에서 모두 접근해 길이 막히지 않게 한다.
+    let regular = elapsed / duration >= 0.31 && formation == nil ? 1 : (elapsed / duration > 0.7 ? 3 : 2)
+    let n = regular + Int(challengePressure)
+    let shutter = formation.flatMap { _ in terrain.filter { $0.kind == "shutter" }.min {
+      $0.center.distance(to: player) < $1.center.distance(to: player)
+    } }
+    let axis = shutter.map { atan2($0.center.y - player.y, $0.center.x - player.x) } ?? 0
+    let pursuitSlots = frontStrength > 0 ? max(0, 22 + difficulty * 3 - enemies.lazy.filter { $0.crossingExit == nil }.count) : n
+    for slot in 0..<min(n, pursuitSlots) where enemies.count < fieldCapacity {
+      if let formation {
+        let member = formation.member(slot: slot, wave: Int(elapsed / 4))
+        let kind = member.kind == "mage" && stageID < 5 ? "scout"
+          : member.kind == "guard" && stageID < 3 ? "wolf" : member.kind
+        spawn(kind, bearing: axis + member.turn)
+        continue
+      }
+      let roll = random.fraction()
+      let type =
+        roll < 0.19 && stageID >= 3
+        ? "guard" : (roll < 0.36 && stageID >= 5 ? "mage" : (roll > 0.76 ? "scout" : "wolf"))
+      spawn(type)
+    }
+    spawnCrossingPack()
+  }
+  /// 서로 다른 가장자리에서 전장을 가로질러 이동한다. 대열 사이로 이동하거나 직접 길을 벨 수 있다.
+  private mutating func spawnFronts() {
+    let intensity = frontStrength
+    nextFront = elapsed + 1.4 - intensity * 0.85
+    let count = min(Int(40 * intensity) + 2, fieldCapacity - 10 - enemies.count)
+    guard count > 0 else { return }
+    let heading = Int(random.fraction() * 4)
+    for slot in 0..<count {
+      let side = (slot + heading) % 4
+      let vertical = side.isMultiple(of: 2)
+      let sign = side < 2 ? -1.0 : 1.0
+      let width = vertical ? 370.0 : 205.0
+      let depth = (vertical ? 238.0 : 405.0) + 34 * random.fraction()
+      let lane = (slot / 4).isMultiple(of: 2) ? 48 + random.fraction() * (width - 48) : -48 - random.fraction() * (width - 48)
+      let drift = (random.fraction() - 0.5) * 100
+      let start = player.offset(vertical ? lane : sign * depth, vertical ? sign * depth : lane)
+      let exit = bound(player.offset(vertical ? lane + drift : -sign * depth,
+                                    vertical ? -sign * depth : lane + drift), margin: 25)
+      guard start == bound(start, margin: 25), !obstructed(start, radius: 16) else { continue }
+      spawn(slot.isMultiple(of: 4) ? "scout" : "wolf", crossingFrom: start, exit: exit)
+    }
+  }
+  /// 통과 대열은 해솔 양옆으로 길을 남긴다. 기존 추격대는 그 틈으로 직접 접근한다.
+  private mutating func spawnCrossingPack() {
+    let fraction = elapsed / duration
+    guard fraction >= 0.31, elapsed >= (nextCrossing ?? 0) else { return }
+    let intensity = min(1,(fraction-0.31)/0.36)
+    nextCrossing = elapsed + 5.2 - 3.3*intensity
+    let wave = Int(elapsed / 11) + currentChapter
+    var side = wave.isMultiple(of: 2) ? -1.0 : 1.0
+    if player.x < 415 { side = 1 }
+    if player.x > worldWidth-415 { side = -1 }
+    let lane = (wave % 3 == 0 ? -1.0 : 1.0) * Double(58 + (wave % 4)*24)
+    let drift = Double(wave % 5 - 2)*28
+    let members = 3 + Int(intensity * Double(4 + currentChapter))
+    let budget = 58 + difficulty*8 - 8 - enemies.count
+    guard budget > 0 else { return }
+    for i in 0..<min(members,budget) {
+      let spread = (Double(i%3)-1)*24 + Double((i/3)%2)*9
+      let start = bound(player.offset(side * Double(287 + (i/3)*30 + i%2*11),lane+spread), margin:25)
+      let end = bound(player.offset(-side*385,lane+spread+drift),margin:25)
+      guard start.distance(to:player)>185, start.distance(to:end)>190, !obstructed(start,radius:16) else { continue }
+      spawn((i+wave)%3 == 0 ? "scout":"wolf", crossingFrom:start, exit:end)
+    }
+  }
+  /// 일반 의뢰에서는 셔터를 기준으로 정해진 방향에서 무리가 진입한다.
+  /// 첫 의뢰와 승급전은 기존 공세를 유지한다. 두 구간 모두 기존 출현 수를 나눠 쓴다.
+  private enum Formation: Int {
+    case pursuit, crossfire, charge, encircle, vanguard
+
+    var title: String {
+      switch self {
+      case .pursuit: return "추격 무리"
+      case .crossfire: return "양면 사격"
+      case .charge: return "돌진 대열"
+      case .encircle: return "측면 포위"
+      case .vanguard: return "혼성 공세"
+      }
+    }
+
+    func member(slot: Int, wave: Int) -> (kind: String, turn: Double) {
+      let lead = slot.isMultiple(of: 2)
+      let side: Double = lead ? 1 : -1
+      switch self {
+      case .pursuit: return (lead ? "scout" : "wolf", .pi + side * 0.12)
+      case .crossfire: return (lead || wave.isMultiple(of: 2) ? "mage" : "scout", side * .pi / 2)
+      case .charge: return (lead ? "guard" : "wolf", side * 0.14)
+      case .encircle: return (lead ? "scout" : "wolf", side * 1.05)
+      case .vanguard: return (lead ? "guard" : "mage", lead ? 0 : .pi)
+      }
+    }
+  }
+
+  private var currentFormation: Formation? {
+    let slot = (stageID - 1) % 6
+    guard stageID != 1, slot < 5 else { return nil }
+    let rotation: Int
+    switch elapsed {
+    case 120..<150: rotation = 0
+    case 340..<370: rotation = 2
+    default: return nil
+    }
+    return Formation(rawValue: (slot + currentChapter - 1 + rotation) % 5)
+  }
+
+  public var formationTitle: String? { currentFormation?.title }
+
+  // 새 판에서는 영구 훈련만 남는다. 첫 카드들을 갖출 때까지 도전 난도의 증원과 위력을 서서히 올린다.
+  private var challengePressure: Double { Double(difficulty) * min(1, elapsed / 160) }
+  // 첫 검날 정비는 초반 도망 동선을 벗어나 직접 약한 적을 돌파할 수 있게 한다.
+  private var bladeTrainingBonus: Double {
+    training > 0 ? 3.5 + Double(training - 1) * 2 : 0
+  }
+  private mutating func spawn(_ kind: String, bearing: Double? = nil, crossingFrom: HaesolPoint? = nil, exit: HaesolPoint? = nil) {
+    var p = player
+    if let crossingFrom { p = crossingFrom } else {
+      for attempt in 0..<16 {
+        let turn = random.fraction()
+        // 벽이나 지도 끝에서 같은 방향이 막히면 후반 탐색은 사방으로 넓힌다.
+        let a = bearing.flatMap { attempt < 8 ? $0 + (turn - 0.5) * 0.38 : nil } ?? turn * Double.pi * 2
+        let distance = 330 + random.fraction() * 125
+        p = bound(player.offset(cos(a) * distance, sin(a) * distance), margin: 35)
+        if p.distance(to: player) > 185 && !obstructed(p, radius: 25) { break }
+      }
+      if p.distance(to: player) < 150 || obstructed(p, radius: 25) {
+        p = player.toward(.init(x: worldWidth / 2, y: worldHeight / 2), by: 260)
+        p = bound(p, margin: 25)
+      }
+    }
+    let major = kind == "boss" || kind == "elite"
+    let radius: Double = kind == "boss" ? 31 : (kind == "elite" ? 23 : (kind == "guard" ? 19 : 13))
+    let raw: Double
+    switch kind {
+    case "boss": raw = stageID % 6 == 0 ? 700 : 420
+    case "elite": raw = 115
+    case "guard": raw = 31
+    case "mage": raw = 18
+    case "scout": raw = 12
+    default: raw = 16
+    }
+    let scaledHealth =
+      raw
+      * (1 + Double(currentChapter - 1) * 0.12 + challengePressure * 0.32 + elapsed / duration
+        * 0.22)
+    // 첫 장의 추격 늑대는 새 검으로 두 번, 첫 정비 뒤에는 한 번에 뚫리는 적이다.
+    let health = currentChapter == 1 && kind == "wolf" ? max(18, scaledHealth) : scaledHealth
+    let id = identifier()
+    enemies.append(
+      .init(
+        id: id, kind: kind, position: p, hp: health, maxHP: health, radius: radius,
+        warningTarget: nil, attackAt: elapsed + (major ? 3.5 : 2.2) + random.fraction() * 2,
+        chargeUntil: 0, stunnedUntil: 0, mark: 0, phase: random.fraction() * 6.28,
+        crossingExit:exit,crossingDeadline:exit == nil ? nil : elapsed+12))
+    if major {
+      emit(kind == "boss" ? "bossArrival" : "eliteArrival", p, p, radius: radius + 16, life: 1.0)
+    }
+  }
+  private mutating func hurt(_ amount: Double, from p: HaesolPoint) {
+    guard safeUntil <= elapsed else { return }
+    hp = max(0, hp - amount * (1 + challengePressure * 0.18) * (1 - damageReduction))
+    safeUntil = elapsed + 0.82
+    emit("hurt", p, player, radius: 20, damage: amount)
+  }
+  private mutating func updateEnemies(_ dt: Double) {
+    let massAssault = frontStrength > 0
+    for i in enemies.indices {
+      var enemy = enemies[i]
+      if enemy.stunnedUntil > elapsed { continue }
+      let target = lureTarget(for: enemy.position) ?? pursuitTarget(for: enemy, massAssault: massAssault)
+      let d = enemy.position.distance(to: target)
+      var speed: Double
+      switch enemy.kind {
+      case "boss": speed = 61
+      case "elite": speed = 69
+      case "guard": speed = 50
+      case "scout": speed = 99
+      case "mage": speed = d < 190 ? 0 : 54
+      default: speed = 76
+      }
+      speed *= 1 + challengePressure * 0.05
+      var next = enemy.position
+      let heavy = ["guard", "elite", "boss"].contains(enemy.kind)
+      if let aim = enemy.warningTarget {
+        if elapsed >= enemy.attackAt {
+          if enemy.kind == "mage" {
+            emit("shot", enemy.position, aim, radius: 8)
+            if (skills["guardblade"] ?? 0) > 0 && (nextSkill["parry"] ?? 0) <= elapsed
+              && player.distanceToLine(enemy.position, aim) < 35
+            {
+              let reflected = awakenings["guardblade"] == "mirror"
+              delayed.append(
+                .init(
+                  kind: reflected ? "prismReturn" : "guardblade", start: player, end: enemy.position, due: elapsed + 0.08,
+                  damage: reflected ? 45 : 25, radius: 20))
+              nextSkill["parry"] = elapsed + max(1, 3.8 - Double(skills["guardblade"] ?? 1) * 0.45)
+            } else if player.distanceToLine(enemy.position, aim) < 12 {
+              hurt(9, from: enemy.position)
+            }
+            enemy.warningTarget = nil
+            enemy.attackAt = elapsed + 4.7
+          } else if enemy.chargeUntil == 0 {
+            enemy.chargeUntil = elapsed + 0.7
+            if enemy.embedded > 0 {
+              delayed.append(
+                .init(
+                  kind: "pursuit", start: enemy.position, end: enemy.position, due: elapsed + dt,
+                  damage: Double(enemy.embedded) * 14, radius: enemy.radius + 12))
+              enemy.embedded = 0
+            }
+          } else {
+            next = enemy.position.toward(aim, by: min(enemy.position.distance(to: aim), 385 * dt))
+            if obstructed(next, radius: enemy.radius) || next.distance(to: aim) < 1
+              || elapsed >= enemy.chargeUntil
+            {
+              enemy.chargeUntil = 0
+              enemy.warningTarget = nil
+              enemy.attackAt = elapsed + 4.2
+              enemy.stunnedUntil = elapsed + 0.80
+              emit("slam", enemy.position, enemy.position, radius: 38, life: 0.35)
+              next = enemy.position
+            }
+          }
+        }
+      } else if elapsed >= enemy.attackAt
+        && ((heavy && d < 190) || (enemy.kind == "mage" && d < 270))
+      {
+        let aim =
+          enemy.kind == "mage" ? target : bound(enemy.position.toward(target, by: 245), margin: 15)
+        enemy.warningTarget = aim
+        enemy.attackAt = elapsed + (enemy.kind == "boss" ? 1.05 : 0.72)
+        if enemy.embedded > 0 && enemy.kind == "mage" {
+          delayed.append(
+            .init(
+              kind: "pursuit", start: enemy.position, end: enemy.position, due: elapsed + dt,
+              damage: Double(enemy.embedded) * 14, radius: enemy.radius + 12))
+          enemy.embedded = 0
+        }
+      } else if speed > 0 {
+        let delta = enemy.position.toward(target, by: min(speed * dt, d))
+        next = walk(
+          from: enemy.position,
+          delta: .init(x: delta.x - enemy.position.x, y: delta.y - enemy.position.y),
+          radius: enemy.radius * 0.72)
+        if next.distance(to: enemy.position) < speed * dt * 0.3 && d > 40 {
+          let sign: Double = enemy.id % 2 == 0 ? 1 : -1
+          let sidestep = HaesolPoint(
+            x: -(delta.y - enemy.position.y) * sign, y: (delta.x - enemy.position.x) * sign)
+          next = walk(from: enemy.position, delta: sidestep, radius: enemy.radius * 0.72)
+        }
+      }
+      enemy.position = next
+      if next.distance(to: player) < enemy.radius + 13 {
+        // 옆으로 가로지르는 무리와 살짝 부딪치는 피해는 작다. 추격대의 정면 공격은 그대로 받는다.
+        let contact = enemy.crossingExit != nil ? (frontStrength > 0 ? 0.65 : 1.5) : (enemy.kind == "boss" ? 18 : (enemy.chargeUntil > 0 ? 13 : 7))
+        hurt(contact, from: next)
+        if enemy.embedded > 0 {
+          delayed.append(
+            .init(
+              kind: "pursuit", start: next, end: next, due: elapsed + dt,
+              damage: Double(enemy.embedded) * 14, radius: enemy.radius + 10))
+          enemy.embedded = 0
+        }
+      }
+      enemies[i] = enemy
+    }
+    // 문 반대편에 장시간 남은 일반 적이 전체 웨이브 한도를 점유하지 않게 한다.
+    let incomingSun = delayed.first { $0.kind == "sun" }
+    enemies.removeAll { enemy in
+      if let exit = enemy.crossingExit,
+         enemy.position.distance(to:exit) < 12 || elapsed >= (enemy.crossingDeadline ?? .infinity) {
+        if let incomingSun, enemy.position.distance(to:incomingSun.end) <= incomingSun.radius + enemy.radius {
+          return false
+        }
+        return true
+      }
+      guard enemy.kind != "boss", enemy.kind != "elite", enemy.position.distance(to: player) > 800 else {
+        return false
+      }
+      // 해오름의 피해권이 일반 적 정리 거리보다 넓다. 착탄 직전 사라져 토벌이 누락되는 것을 막는다.
+      if let incomingSun, enemy.position.distance(to: incomingSun.end) <= incomingSun.radius + enemy.radius {
+        return false
+      }
+      return true
+    }
+  }
+
+  private func pursuitTarget(for enemy: HaesolEnemy, massAssault: Bool) -> HaesolPoint {
+    guard let exit = enemy.crossingExit else { return player }
+    // 측면 분대는 퇴로를 가로지르고, 주력은 해솔이 방향을 바꾸면 다시 꺾어 들어온다.
+    guard massAssault, !enemy.id.isMultiple(of: 4) else { return exit }
+    let dx = player.x - enemy.position.x, dy = player.y - enemy.position.y
+    let distance = hypot(dx, dy)
+    guard distance > 68 else { return player }
+    // 원거리에서는 한 점에 포개지지 않도록 진입 각을 나눈다. 접촉 거리에서는 해솔을 직접 겨눈다.
+    let flank = Double(enemy.id % 7 - 3) * min(10, (distance - 68) / 10) / distance
+    return player.offset(-dy * flank, dx * flank)
+  }
+}
+
+extension HaesolBattle {
+  private mutating func bindFlamingKnots(at anchor: HaesolEnemy, damage: Double) {
+    let candidates = enemies.filter {
+      ($0.burningKnotUntil ?? 0) <= elapsed && $0.position.distance(to: anchor.position) <= 132 + $0.radius
+    }.sorted {
+      let left = $0.position.distance(to: anchor.position), right = $1.position.distance(to: anchor.position)
+      return left == right ? $0.id < $1.id : left < right
+    }.prefix(4)
+    let duration = 1.24
+    for target in candidates {
+      guard let index = enemies.firstIndex(where: { $0.id == target.id }) else { continue }
+      enemies[index].burningKnotUntil = elapsed + duration
+      emit("thread", anchor.position, target.position, radius: target.radius + 8,
+           life: duration, targetID: target.id, knotAnchorID: anchor.id)
+      hit(target.id, damage: damage * 0.18, source: anchor.position, stun: duration)
+      for tick in 1...4 {
+        delayed.append(.init(kind: "threadBurn", start: anchor.position, end: target.position,
+                             due: elapsed + Double(tick) * 0.29, damage: damage * 0.27,
+                             radius: target.radius, targetID: target.id))
+      }
+    }
+  }
+
+  private mutating func hit(_ id: Int, damage: Double, source: HaesolPoint, stun: Double = 0) {
+    guard let i = enemies.firstIndex(where: { $0.id == id }) else { return }
+    let enemy = enemies[i]
+    let normal = enemy.kind != "elite" && enemy.kind != "boss"
+    var value = damage
+    // 정면 방어 중인 파수병은 벽에 충돌하거나 속박되면 방어가 풀린다.
+    if enemy.kind == "guard" && enemy.warningTarget != nil && enemy.stunnedUntil < elapsed {
+      value *= 0.65
+    }
+    if lastPriorityID == id {
+      lastPriorityHit += 1
+    } else {
+      lastPriorityID = id
+      lastPriorityHit = 1
+    }
+    if lastPriorityHit >= 3, let focus = passives["focus"] {
+      value *= 1 + 0.22 * Double(focus)
+      lastPriorityHit = 0
+    }
+    enemies[i].hp -= value
+    if stun > 0 {
+      let duration = stun * (1 + 0.25 * Double(passives["silk"] ?? 0)) * (normal ? 1 : 0.35)
+      enemies[i].stunnedUntil = max(enemies[i].stunnedUntil, elapsed + duration)
+    }
+    if enemies[i].hp > 0 {
+      emit("hit", source, enemy.position, radius: enemy.radius, damage: value, life: 0.12, targetID: id)
+      return
+    }
+    kills += 1
+    enemies.remove(at: i)
+    if enemy.burningKnotUntil != nil {
+      effects.removeAll { $0.kind == "thread" && $0.targetID == id }
+    }
+    let boss = enemy.kind == "boss"
+    if boss { targetDefeated = true }
+    if !normal {
+      eliteKills += 1
+      if !boss { stones += 1 }
+      hp = min(maxHP, hp + maxHP * 0.18)
+    }
+    emit(
+      normal ? "kill" : "break", source, enemy.position, radius: normal ? 17 : 48, damage: value,
+      life: normal ? 0.30 : 0.60)
+    let worth = boss ? 18 : (normal ? 1 : 8)
+    // 후반 지원 병력은 무리 단위로 결정을 떨어뜨린다.
+    if enemy.crossingExit == nil || frontStrength == 0 || enemy.id.isMultiple(of: 4) {
+      depositLoot(at: enemy.position, experience: worth, coins: 0)
+    }
+    var coins = boss ? 9 : !normal ? 4 : kills == 1 ? 3 : kills.isMultiple(of: 8) ? 1 : 0
+    if normal, coins > 0, frontStrength > 0 {
+      if elapsed >= (nextHordeCoin ?? 0) { nextHordeCoin = elapsed + 10 }
+      else { coins = 0 }
+    }
+    if coins > 0 {
+      let beside = bound(enemy.position.offset(enemy.id.isMultiple(of: 2) ? 14 : -14, 4), margin: 8)
+      depositLoot(at: obstructed(beside, radius: 6) ? enemy.position : beside, experience: 0, coins: coins)
+    }
+  }
+  private mutating func depositLoot(at point: HaesolPoint, experience: Int, coins: Int) {
+    if drops.count < 90 {
+      let key = identifier()
+      drops.append(.init(id: key, position: point, value: experience, coins: coins > 0 ? coins : nil))
+      return
+    }
+    // 바닥 한도에 도달하면 같은 종류의 가장 가까운 더미에 합친다. 기존 보상의 가치는 보존한다.
+    let sameKind = drops.indices.filter { (drops[$0].currencyValue > 0) == (coins > 0) }
+    let index: Int?
+    if sameKind.isEmpty && frontStrength > 0 {
+      // 새 금화가 발밑의 경험치 결정을 밀어내지 않게 먼 더미부터 합친다.
+      index = drops.indices.max { drops[$0].position.distance(to: point) < drops[$1].position.distance(to: point) }
+    } else {
+      let candidates = sameKind.isEmpty ? Array(drops.indices) : sameKind
+      index = candidates.min { drops[$0].position.distance(to: point) < drops[$1].position.distance(to: point) }
+    }
+    if let index {
+      // 초기에 떨어진 결정이 슬롯을 모두 차지해도, 지금 쓰러진 적 곁에는 전리품이 남아야 한다.
+      if frontStrength > 0, drops[index].position.distance(to: point) > 60 || sameKind.isEmpty,
+         let neighbor = drops.indices.filter({ $0 != index && (drops[$0].currencyValue > 0) == (drops[index].currencyValue > 0) })
+          .min(by: { drops[$0].position.distance(to: drops[index].position) < drops[$1].position.distance(to: drops[index].position) }) {
+        let old = drops[index]
+        drops[neighbor].value += old.value
+        if old.currencyValue > 0 { drops[neighbor].coins = drops[neighbor].currencyValue + old.currencyValue }
+        let key = identifier()
+        drops[index] = .init(id: key, position: point, value: experience, coins: coins > 0 ? coins : nil)
+        return
+      }
+      let previousCoins = drops[index].currencyValue
+      drops[index].value += experience
+      if coins > 0 { drops[index].coins = previousCoins + coins }
+    }
+  }
+  private mutating func area(
+    _ center: HaesolPoint, _ radius: Double, _ damage: Double, stun: Double = 0
+  ) {
+    let ids = enemies.filter { $0.position.distance(to: center) <= radius + $0.radius }.map(\.id)
+    for id in ids { hit(id, damage: damage, source: center, stun: stun) }
+  }
+  @discardableResult private mutating func line(
+    _ kind: String, _ start: HaesolPoint, _ end: HaesolPoint, width: Double, damage: Double,
+    stun: Double = 0, life: Double = 0.24
+  ) -> [Int] {
+    let victims = enemies.filter { $0.position.distanceToLine(start, end) < width + $0.radius }
+    emit(kind, start, end, radius: width, damage: damage, life: life)
+    for victim in victims { hit(victim.id, damage: damage, source: start, stun: stun) }
+    return victims.map(\.id)
+  }
+  // 불덩이가 실제로 지난 구간에서만 피격 처리한다. 중단 후에도 같은 적을 두 번 때리지 않는다.
+  private mutating func launchFireball(_ kind: String, from start: HaesolPoint, to end: HaesolPoint,
+                                       width: Double, damage: Double) {
+    let visualID = nextID
+    emit(kind, start, end, radius: width, damage: damage, life: 0.25)
+    delayed.append(.init(kind: hasFlame && kind == "solarReturn" ? "homingReturn" : "solarFlight",
+                         start:start,end:end,due:elapsed+1.0/30,damage:damage,radius:width,
+                         flightStep:1,visualID:visualID))
+  }
+
+  func lureTarget(for point: HaesolPoint) -> HaesolPoint? {
+    guard elapsed < decoyUntil else { return nil }
+    guard let wisps, !wisps.isEmpty else { return decoy }
+    return wisps.min { $0.squaredDistance(to:point) < $1.squaredDistance(to:point) }
+  }
+
+  private func edgePoint(from p:HaesolPoint,towards target:HaesolPoint) -> HaesolPoint {
+    let d = HaesolPoint.zero.toward(.init(x:target.x-p.x,y:target.y-p.y),by:1)
+    var distance = hypot(worldWidth,worldHeight)
+    if d.x > 0 { distance = min(distance,(worldWidth-p.x)/d.x) }
+    if d.x < 0 { distance = min(distance,-p.x/d.x) }
+    if d.y > 0 { distance = min(distance,(worldHeight-p.y)/d.y) }
+    if d.y < 0 { distance = min(distance,-p.y/d.y) }
+    return bound(p.offset(distance*d.x,distance*d.y),margin:0)
+  }
+  private func trailSpeed(_ kind:String) -> Double {
+    switch kind {
+    case "lionFlank": return 900
+    case "worldRoll": return 430
+    case "splitKnife": return 710
+    default: return 480
+    }
+  }
+  private mutating func launchTrail(_ kind:String,from:HaesolPoint,to:HaesolPoint,width:Double,damage:Double) {
+    let length = from.distance(to:to)
+    guard length > 0.01 else { return }
+    if kind == "worldRoll" || kind == "splitKnife" || kind == "lionCharge" || kind == "lionFlank" {
+      emit(kind,from,to,radius:width,damage:damage,life:length/trailSpeed(kind))
+    }
+    delayed.append(.init(kind:"sweptTrail",start:from,end:to,due:elapsed+1.0/30,
+                         damage:damage,radius:width,flightStep:1,traceKind:kind))
+  }
+  private mutating func summonCrossingLions(damage: Double) {
+    let center = player, halfLength = hypot(490.0,232.0)
+    let speed = trailSpeed("lionFlank")
+    for side in [-1.0,1.0] {
+      // 월드 끝에서는 축별 좌표를 잘라 대각을 꺾지 않고 같은 직선과 시전 중심을 보존한다.
+      let top = center.offset(side*490,-232), bottom = center.offset(-side*490,232)
+      let from = bound(top,margin:0) == top ? top : edgePoint(from:center,towards:top)
+      let to = bound(bottom,margin:0) == bottom ? bottom : edgePoint(from:center,towards:bottom)
+      let entryDelay = (halfLength-center.distance(to:from))/speed
+      if entryDelay > 0.0001 {
+        delayed.append(.init(kind:"enterLionFlank",start:from,end:to,due:elapsed+entryDelay,damage:damage,radius:60))
+      } else { launchTrail("lionFlank",from:from,to:to,width:60,damage:damage) }
+    }
+  }
+  private mutating func sweepTrail(_ attack:HaesolDelayedAttack) {
+    guard let kind = attack.traceKind else { return }
+    let fissure = kind == "smash" || kind == "quake"
+    let speed = trailSpeed(kind), length = attack.start.distance(to:attack.end)
+    let step = attack.flightStep ?? 1, span = fissure ? 36 : speed/30
+    let previous = attack.lastPoint ?? attack.start
+    let distance = min(length,Double(step)*span)
+    let front = attack.start.toward(attack.end,by:distance)
+    if fissure { emit(kind,previous,front,radius:attack.radius,damage:attack.damage,life:0.47) }
+    let earlier = Set(attack.struck ?? [])
+    let contacts = enemies.filter { !earlier.contains($0.id) && $0.position.distanceToLine(previous,front) <= attack.radius+$0.radius }
+    for enemy in contacts { hit(enemy.id,damage:attack.damage,source:previous,stun:kind == "lionFlank" ? 0.36 : 0) }
+    if distance < length {
+      var next = attack
+      next.flightStep = step+1; next.struck = (attack.struck ?? [])+contacts.map(\.id)
+      next.lastPoint = front; next.due += span/speed
+      delayed.append(next)
+    } else if kind == "quake" {
+      emit("quakeBed",attack.start,attack.end,radius:attack.radius,life:2)
+      delayed.append(.init(kind:"quakeBurn",start:attack.start,end:attack.end,due:elapsed+0.4,
+                           damage:attack.damage*0.17,radius:attack.radius,flightStep:1))
+    }
+  }
+
+  private mutating func updateWisps(_ dt:Double) {
+    guard let ids = wispIDs, var shots = nextWispShot, var sites = wisps,
+          shots.count == sites.count, ids.count == sites.count, !sites.isEmpty else { return }
+    let level = skills["lure"] ?? 1, net = awakenings["lure"] == "snare"
+    if elapsed >= decoyUntil {
+      for p in sites {
+        let size = net ? 108.0 : 54.0
+        emit(net ? "snare" : "lureBurst",p,p,radius:size,life:0.38)
+        let damage = (14+Double(level)*3+strikeBonus)/sqrt(Double(sites.count))
+        if net { netImpact(p,radius:size,damage:damage,stun:0.7) }
+        else { area(p,size,damage) }
+      }
+      wispIDs = nil; nextWispShot = nil; wisps = nil
+      return
+    }
+    for i in sites.indices {
+      let site = sites[i]
+      let nearest = enemies.min { $0.position.squaredDistance(to:site) < $1.position.squaredDistance(to:site) }
+      let angle = elapsed*1.23+Double(i)*2 * .pi/Double(sites.count)
+      let focus = nearest.flatMap { $0.position.distance(to:player) < 400 ? $0.position : nil } ?? player
+      let destination = focus.offset(cos(angle)*Double(46+i*3),sin(angle)*Double(35+i*3))
+      let previous = sites[i]
+      let p = bound(previous.toward(destination,by:min(116*dt,previous.distance(to:destination))),margin:3)
+      sites[i] = p
+      if let n = effects.firstIndex(where:{ $0.id == ids[i] }) {
+        effects[n].from = previous
+        effects[n].to = p
+      }
+      if elapsed >= shots[i], let enemy = nearest, enemy.position.distance(to:p) < 175 {
+        let travel = max(0.10,p.distance(to:enemy.position)/420)
+        emit("wispBolt",p,enemy.position,radius:net ? 11 : 7,life:travel)
+        delayed.append(.init(kind:net ? "snare" : "wispImpact",start:p,end:enemy.position,due:elapsed+travel,
+                             damage:(12+strikeBonus*0.35)/sqrt(Double(sites.count)),radius:net ? 108 : 19))
+        shots[i] = elapsed+0.78
+      }
+    }
+    wisps = sites; nextWispShot = shots
+  }
+
+  private mutating func netImpact(_ center:HaesolPoint,radius:Double,damage:Double,stun:Double) {
+    let victims = enemies.filter { ($0.emberNetUntil ?? 0) <= elapsed && $0.position.distance(to:center) <= radius+$0.radius }
+    for foe in victims {
+      if let i = enemies.firstIndex(where:{ $0.id == foe.id }) { enemies[i].emberNetUntil = elapsed+0.22 }
+      hit(foe.id,damage:damage,source:center,stun:stun)
+    }
+  }
+
+  // 한 사분면의 무리가 모든 렌즈를 차지하지 않게 방향을 돌며 서로 다른 적부터 고른다.
+  private mutating func lensSites(_ candidates:[HaesolEnemy], primary:HaesolPoint) -> [HaesolPoint] {
+    var groups = [[HaesolPoint]](repeating:[],count:4)
+    let angle = random.fraction()*2 * .pi
+    for enemy in candidates {
+      let a = atan2(enemy.position.y-player.y,enemy.position.x-player.x)-angle
+      let sector = ((Int(floor(a/(.pi/2)))%4)+4)%4
+      groups[sector].append(enemy.position)
+    }
+    var sites:[HaesolPoint] = []
+    while sites.count < 5 && groups.contains(where:{ !$0.isEmpty }) {
+      for i in groups.indices where !groups[i].isEmpty && sites.count < 5 {
+        let index = Int(random.fraction()*Double(groups[i].count))
+        let site = groups[i].remove(at:index)
+        if sites.allSatisfy({ $0.distance(to:site)>18 }) { sites.append(site) }
+      }
+    }
+    let shortfall = 5-sites.count
+    for i in 0..<shortfall {
+      let a = angle+Double(i)*2 * .pi/Double(shortfall)
+      sites.append(bound(primary.offset(cos(a)*131,sin(a)*131),margin:2))
+    }
+    return sites
+  }
+
+  private mutating func updateOrbitAura() {
+    guard hasFlame, awakenings["orbit"] == "ripple", let level = skills["orbit"] else { return }
+    let radius = Self.orbitAuraRadius
+    if let id = orbitAuraID, let index = effects.firstIndex(where:{ $0.id == id }) {
+      effects[index].from = player
+      effects[index].to = player
+      effects[index].radius = radius
+    } else {
+      effects.removeAll { $0.kind == "spiralBurn" || ($0.kind == "ripple" && $0.lifetime == 3) }
+      orbitAuraID = nextID
+      emit("ripple",player,player,radius:radius,life:1.80)
+    }
+    let interval = 0.64/(1+0.025*Double(min(12,speedTraining)))
+    guard let due = orbitBurnDue else { orbitBurnDue = elapsed+interval; return }
+    if elapsed + 1e-8 >= due {
+      let damage = 17+Double(level-1)*6+strikeBonus
+      let target = passives["afterimage"] == nil ? nil : enemies
+        .filter { $0.position.distance(to:player) <= radius+$0.radius }
+        .min { $0.position.squaredDistance(to:player) < $1.position.squaredDistance(to:player) }
+      area(player,radius,damage*0.53)
+      if let target { applyAfterimage(target:target,damage:damage) }
+      orbitBurnDue = due + interval
+    }
+  }
+
+  private mutating func fireSkills() {
+    for skill in Self.skillIDs {
+      if skill == "orbit", hasFlame, awakenings[skill] == "ripple" { continue }
+      guard let level = skills[skill], (nextSkill[skill] ?? 0) <= elapsed else { continue }
+      if skill == "lure", wispIDs?.isEmpty == false, elapsed < decoyUntil {
+        nextSkill[skill] = decoyUntil
+        continue
+      }
+      let far = ["knife", "sunpin", "sunset"].contains(skill)
+      let range: Double =
+        far
+        ? (awakenings[skill] == "corona" ? 510 : 365) : (["draw", "smash", "orbit"].contains(skill) ? (skill == "draw" ? 156 : 100) : 250)
+      let nearby = enemies.filter { $0.position.distance(to: player) <= range + $0.radius }
+      let priority = frontStrength > 0 ? nearby.first { $0.kind == "boss" || $0.kind == "elite" } : nil
+      let target = priority ?? nearby.min {
+        $0.position.distance(to: player) < $1.position.distance(to: player)
+      }
+      if target == nil && skill != "lure" {
+        nextSkill[skill] = elapsed + 0.14
+        continue
+      }
+      let form = awakenings[skill] ?? skill
+      let damage = 17 + Double(level - 1) * 6 + strikeBonus
+      let cooldown: Double
+      switch skill {
+      case "draw":
+        guard let target else { continue }
+        cooldown = 1.05
+        let start = player
+        let end = start.toward(target.position, by: 155 + Double(level) * 6)
+        let ids = line("draw", start, end, width: 12 + Double(level), damage: damage, life: 0.17)
+        if form == "echo" && hasFlame {
+          // 최초 표적에서 사선을 교차하고 마지막에는 반대편으로 길게 벤다.
+          let pivot = target.position
+          let aim = start.distance(to:pivot)>0.001 ? start.toward(pivot,by:1) : start.offset(direction.x,direction.y)
+          let facing = atan2(aim.y-start.y,aim.x-start.x)
+          let reach = 155 + Double(level)*6
+          let strokes = [(angle:-0.86,halfLength:0.44),(angle:0.79,halfLength:0.46),
+                         (angle:Double.pi+0.04,halfLength:0.57)]
+          for (i,stroke) in strokes.enumerated() {
+            let angle = facing + stroke.angle, halfLength = reach * stroke.halfLength
+            let dx = cos(angle)*halfLength, dy = sin(angle)*halfLength
+            let from = pivot.offset(-dx,-dy), to = pivot.offset(dx,dy)
+            delayed.append(.init(kind:"echo",start:from,end:to,
+                                 due:elapsed+Double(i+1)*0.095,damage:damage*0.54,radius:17))
+          }
+        } else if form == "echo" {
+          delayed.append(.init(kind:"echo",start:end,end:start,due:elapsed+0.20,damage:damage*1.25,radius:19))
+        }
+        resonate(count: ids.count, at: end, damage: damage)
+      case "orbit":
+        cooldown = 1.5
+        let rad = 66 + Double(level) * 7
+        let count = enemies.filter { $0.position.distance(to: player) < rad + $0.radius }.count
+        emit("orbit", player, player, radius: rad)
+        area(player, rad, damage)
+        if form == "ripple" && count >= 2 {
+          delayed.append(
+            .init(
+              kind: "ripple", start: player, end: player, due: elapsed + 0.20, damage: damage,
+              radius: rad * 1.85))
+        }
+        resonate(count: count, at: player, damage: damage)
+      case "knife":
+        cooldown = 0.97
+        guard let best = nearby.max(by: { $0.hp < $1.hp }) else { continue }
+        if form == "pursuit" && hasFlame {
+          let axis = atan2(best.position.y-player.y,best.position.x-player.x)
+          for i in -3...3 {
+            let angle = axis + Double(i)*0.16
+            let end = bound(player.offset(cos(angle)*385,sin(angle)*385),margin:0)
+            launchTrail("splitKnife",from:player,to:end,width:7,damage:damage*0.49)
+          }
+          break
+        }
+        let flight = HaesolKnifeFlight.lifetime(distance: player.distance(to: best.position))
+        let link = form == "thread" && !hasFlame
+          ? nearby.filter { $0.id != best.id }.max(by: { $0.hp < $1.hp })?.id : nil
+        emit("knife", player, best.position, radius: best.radius, life: flight, targetID: best.id)
+        delayed.append(.init(kind: "knifeImpact", start: player, end: best.position,
+          due: elapsed + flight, damage: damage, radius: best.radius, targetID: best.id,
+          linkedID: link, knifeForm: form))
+      case "stake":
+        guard let target else { continue }
+        cooldown = form == "stake" ? 2.0 : 2.6
+        let aim = target.position.distance(to:player)>0.01 ? target.position : player.offset(direction.x,direction.y)
+        let angle = atan2(aim.y-player.y,aim.x-player.x), dx = cos(angle), dy = sin(angle)
+        let origin = bound(player.offset(-8*dx-14*dy,-8*dy+14*dx),margin:3)
+        if form == "triangle" {
+          summonCrossingLions(damage:damage*1.40)
+        } else if form == "chain" {
+          let end = origin.toward(aim,by:269)
+          emit("lionRoar",origin,end,radius:269,life:0.55)
+          delayed.append(.init(kind:"roarHit",start:origin,end:end,due:elapsed+0.16,damage:damage*1.90,radius:269))
+        } else {
+          let end = bound(origin.toward(aim,by:Double(290+level*38)),margin:2)
+          launchTrail("lionCharge",from:origin,to:end,width:Double(17+level*3),damage:damage*1.55)
+        }
+      case "crescent":
+        cooldown = 1.9
+        guard let target else { continue }
+        let end = player.toward(target.position, by: 225)
+        if form == "crosswind" && hasFlame {
+          let nozzle = player
+          let tip = player.toward(target.position,by:HaesolFlameStream.reach)
+          emit("crosswind",nozzle,tip,radius:HaesolFlameStream.reach,life:HaesolFlameStream.lifetime)
+          for tick in 1...HaesolFlameStream.ticks {
+            delayed.append(.init(kind:"streamTick",start:nozzle,end:tip,due:elapsed+Double(tick)*HaesolFlameStream.interval,
+                                 damage:damage*0.45,radius:HaesolFlameStream.reach,flightStep:tick))
+          }
+          break
+        }
+        if hasFlame && form == "moonpierce" {
+          let aim = player.distance(to:target.position) > 0.01 ? target.position : player.offset(direction.x,direction.y)
+          launchTrail("worldRoll",from:player,to:edgePoint(from:player,towards:aim),width:50,damage:damage*2.15)
+          break
+        }
+        let orbRadius = hasFlame ? 18 + 4 * Double(level) : 20
+        launchFireball("crescent", from: player, to: end, width: orbRadius, damage: damage)
+        if form == "crosswind" {
+          let waveEnd = player.toward(target.position, by: hasFlame ? HaesolFlameWave.reach : 225)
+          delayed.append(.init(kind: "igniteFan", start: player, end: waveEnd, due: elapsed + 0.30,
+                               damage: damage * 0.70, radius: player.distance(to: waveEnd)))
+        } else {
+          delayed.append(.init(kind: hasFlame && form == "moonpierce" ? "splitReturn" : "return", start: end, end: previousAttack,
+                               due: elapsed + (hasFlame ? 0.22 : 0.52),
+                               damage: damage * (form == "moonpierce" ? 2.5 : 1.05),
+                               radius: hasFlame ? orbRadius + (form == "moonpierce" ? 18 : 3) : 23))
+        }
+      case "smash":
+        cooldown = form == "quake" ? 2.10 : 1.85
+        guard let target else { continue }
+        let length = form == "quake" ? 382.0 : Double(128+level*27)
+        let aim = player.distance(to:target.position) > 0.01 ? target.position : player.offset(direction.x,direction.y)
+        let tip = bound(player.toward(aim,by:length),margin:2)
+        launchTrail(form == "quake" ? "quake" : "smash",from:player,to:tip,
+                    width:form == "quake" ? 68 : Double(15+3*level),damage:damage*(form == "quake" ? 2.4 : 1.75))
+      case "lure":
+        cooldown = 6.0
+        decoy =
+          lastRestPoint.distance(to: player) < 190 && lastRestPoint.distance(to: player) > 20
+          ? lastRestPoint : player.offset(-direction.x * 48, -direction.y * 48)
+        decoyUntil = elapsed + 2.5 + Double(level) * 0.24
+        if let decoy {
+          let count = hasFlame && form == "snare" ? 10 : hasFlame ? level : 1
+          let spread = count == 1 ? 0.0 : Double(22 + 7 * count)
+          let heading = atan2(direction.y,direction.x)
+          let sites = (0..<count).map { i in
+            let angle = heading + Double(i) * 2 * .pi / Double(count)
+            return bound(decoy.offset(cos(angle) * spread, sin(angle) * spread), margin:16)
+          }
+          wisps = sites
+          wispIDs = []; nextWispShot = []
+          for (i,point) in sites.enumerated() {
+            wispIDs?.append(nextID)
+            nextWispShot?.append(elapsed+0.40+Double(i)*0.11)
+            emit("lure",point,point,radius:22,life:decoyUntil-elapsed)
+          }
+        }
+      case "sunpin", "sunset":
+        cooldown = skill == "sunset" ? 3.2 : 2.45
+        guard let marked = (skill == "sunset" ? nearby.min(by: { $0.id < $1.id }) : target) else {
+          continue
+        }
+        if skill == "sunset" {
+          let count = form == "corona" ? 12 : level
+          let salvo = form == "corona" ? identifier() : nil
+          let radius = form == "corona" ? 112.0 : Double(52+level*10)
+          for i in 0..<count {
+            let angle = Double(i)*2.39996
+            let spread = i == 0 ? 0 : (form == "corona" ? 50+sqrt(Double(i))*35 : 36+Double(i)*10)
+            let impact = bound(marked.position.offset(cos(angle)*spread,sin(angle)*spread),margin:1)
+            let delay = Double(i)*(form == "corona" ? 0.064 : 0.14)
+            let start = impact.offset(-70-Double(i%2)*26,-175-Double(i%3)*24)
+            if i == 0 { emit("solarDrop",start,impact,radius:radius,life:0.58) }
+            else { delayed.append(.init(kind:"meteorWarn",start:start,end:impact,due:elapsed+delay,damage:0,radius:radius)) }
+            delayed.append(.init(kind:salvo == nil ? "sunset" : "coronaImpact",start:start,end:impact,due:elapsed+delay+0.58,
+                                 damage:damage*(form == "corona" ? 0.92 : 1.35/sqrt(Double(count))),radius:radius,linkedID:salvo))
+          }
+          break
+        }
+        let radius = Double(30+20*(form == "starfall" ? 3 : level-1))
+        let lens = marked.position.offset(-18,-95)
+        emit("mark",lens,marked.position,radius:radius,life:0.58)
+        delayed.append(.init(kind:"sunpin",start:lens,end:marked.position,due:elapsed+0.58,
+                             damage:damage*1.85,radius:radius))
+        if form == "starfall" {
+          let sites = lensSites(nearby,primary:marked.position)
+          let showerRadius = 171.0, salvo = identifier()
+          for (i,site) in sites.enumerated() {
+            let localLens = site.offset(-18,-95)
+            delayed.append(.init(kind:"lanceFall",start:localLens,end:site,
+                                 due:elapsed+0.67+Double(i)*0.085,damage:0,radius:showerRadius))
+            delayed.append(.init(kind:"sunLance",start:localLens,end:site,
+                                 due:elapsed+0.87+Double(i)*0.085,damage:damage*0.81,radius:showerRadius,linkedID:salvo))
+          }
+        }
+      default:
+        cooldown = 1.7
+        if let target {
+          emit("guardblade", player, target.position, radius: target.radius + Double(level)*2)
+          hit(target.id, damage: damage * 0.78, source: player)
+        }
+      }
+      applyAfterimage(target:target,damage:damage)
+      nextSkill[skill] =
+        elapsed + cooldown
+        / (1 + Double(level - 1) * 0.075 + min(0.70, Double(speedTraining) * 0.055))
+    }
+  }
+  private mutating func applyAfterimage(target:HaesolEnemy?,damage:Double) {
+    if let after = passives["afterimage"], walked >= 115, let target {
+      walked = 0
+      line("afterimage",previousAttack,previousAttack.toward(target.position,by:130),
+           width:11,damage:damage*0.30*Double(after))
+    }
+    if player.distance(to:previousAttack) > 62 { previousAttack=player }
+  }
+  private mutating func resonate(count: Int, at point: HaesolPoint, damage: Double) {
+    guard count >= 2, let tier = passives["resonance"] else { return }
+    emit("resonance", point, point, radius: 44)
+    area(point, 44, damage * Double(tier) * 0.23)
+  }
+  private mutating func runDelayed() {
+    guard !delayed.isEmpty else { return }
+    let due = delayed.filter { $0.due <= elapsed }
+    delayed.removeAll { $0.due <= elapsed }
+    for a in due {
+      switch a.kind {
+      case "sweptTrail": sweepTrail(a)
+      case "enterLionFlank":
+        launchTrail("lionFlank",from:a.start,to:a.end,width:a.radius,damage:a.damage)
+      case "meteorWarn": emit("solarDrop",a.start,a.end,radius:a.radius,life:0.58)
+      case "coronaImpact":
+        emit("sunset",a.start,a.end,radius:a.radius,damage:a.damage,life:0.40)
+        let victims = enemies.filter { $0.position.distance(to:a.end) <= a.radius+$0.radius }
+        for foe in victims {
+          guard let i = enemies.firstIndex(where:{ $0.id == foe.id }) else { continue }
+          let hits = foe.lastMeteorSalvo == a.linkedID ? foe.meteorSalvoHits ?? 0 : 0
+          guard hits < 4 else { continue }
+          enemies[i].lastMeteorSalvo = a.linkedID; enemies[i].meteorSalvoHits = hits+1
+          hit(foe.id,damage:a.damage,source:a.end)
+        }
+      case "spiralStep": continue // 이전 버전의 고정 나선 예약
+      case "heatRing","chain": continue // 이전 저장의 설치물 예약 공격
+      case "lionClash": continue // 이전 저장에 남은 옛 원형 공격 예약
+      case "sunLance":
+        emit(a.kind,a.start,a.end,radius:a.radius,damage:a.damage,life:0.40)
+        guard let salvo = a.linkedID else { area(a.end,a.radius,a.damage); continue }
+        let victims = enemies.filter { $0.position.distance(to:a.end) <= a.radius+$0.radius }
+        for foe in victims {
+          guard let i=enemies.firstIndex(where:{ $0.id == foe.id }) else { continue }
+          let hits = foe.lastLensSalvo == salvo ? foe.lensSalvoHits ?? 0 : 0
+          guard hits < 2 else { continue }
+          enemies[i].lastLensSalvo=salvo; enemies[i].lensSalvoHits=hits+1
+          hit(foe.id,damage:a.damage,source:a.end)
+        }
+      case "roarHit":
+        let angle = atan2(a.end.y-a.start.y,a.end.x-a.start.x), dx = cos(angle), dy = sin(angle)
+        let victims = enemies.filter { foe in
+          let x = foe.position.x-a.start.x, y = foe.position.y-a.start.y
+          let axial = x*dx+y*dy
+          return axial >= 0 && hypot(x,y) <= a.radius+foe.radius && abs(x*dy-y*dx) <= axial*tan(.pi/4)+foe.radius
+        }
+        for foe in victims {
+          if let i = enemies.firstIndex(where:{ $0.id == foe.id }) {
+            let strength = foe.kind == "boss" ? 10.0 : foe.kind == "elite" ? 23.0 : 48.0
+            let away = a.start.toward(foe.position,by:strength)
+            enemies[i].position = walk(from:foe.position,delta:.init(x:away.x-a.start.x,y:away.y-a.start.y),radius:foe.radius)
+          }
+          hit(foe.id,damage:a.damage,source:a.start)
+        }
+        if let last = victims.last { resonate(count:victims.count,at:last.position,damage:a.damage) }
+      case "quakeBurn":
+        let caught = enemies.filter {
+          ($0.quakeBurnUntil ?? 0) <= elapsed && $0.position.distanceToLine(a.start,a.end) <= a.radius+$0.radius
+        }
+        for foe in caught {
+          if let i = enemies.firstIndex(where:{ $0.id == foe.id }) { enemies[i].quakeBurnUntil = elapsed+0.38 }
+          hit(foe.id,damage:a.damage,source:a.start)
+        }
+        if (a.flightStep ?? 1) < 5 {
+          var next = a; next.flightStep = (a.flightStep ?? 1)+1; next.due += 0.40; delayed.append(next)
+        }
+      case "snare":
+        emit("snare",a.start,a.end,radius:a.radius,damage:a.damage,life:0.40)
+        netImpact(a.end,radius:a.radius,damage:a.damage,stun:1.5)
+      case "lanceFall":
+        emit(a.kind,a.start,a.end,radius:a.radius,life:0.20)
+      case "knifeImpact":
+        guard let id = a.targetID, let i = enemies.firstIndex(where: { $0.id == id }) else { continue }
+        let target = enemies[i]
+        emit("knifeImpact", a.start, target.position, radius: target.radius, life: 0.16)
+        if a.knifeForm == "pursuit" {
+          enemies[i].embedded = min(8, enemies[i].embedded + 1)
+        } else if a.knifeForm == "thread" && hasFlame {
+          bindFlamingKnots(at: target, damage: a.damage)
+        } else if let link = a.linkedID, let other = enemies.first(where: { $0.id == link }) {
+          line("thread", target.position, other.position, width: 9, damage: a.damage * 0.55, stun: 0.9)
+        }
+        hit(id, damage: a.damage * 1.15, source: a.start)
+      case "threadBurn":
+        guard let id = a.targetID, let enemy = enemies.first(where: { $0.id == id }) else { continue }
+        emit("threadBurn", enemy.position, enemy.position, radius: enemy.radius + 10,
+             damage: a.damage, life: 0.27, targetID: id)
+        hit(id, damage: a.damage, source: enemy.position)
+      case "guardblade":
+        // 일반 반격은 탄이 날아온 지점 하나에서 끝난다. 프리즘은 그 사이 무리를 관통한다.
+        emit("guardblade",a.start,a.end,radius:a.radius,damage:a.damage)
+        if let victim = enemies.min(by:{ $0.position.distance(to:a.end) < $1.position.distance(to:a.end) }),
+           victim.position.distance(to:a.end) <= a.radius + victim.radius {
+          hit(victim.id,damage:a.damage,source:a.start)
+        }
+      case "echo", "prismReturn":
+        line(a.kind,a.start,a.end,width:a.radius,damage:a.damage,
+             life:a.kind == "echo" && hasFlame ? 0.40 : 0.24)
+      case "igniteFan", "fanPulse":
+        if a.kind == "igniteFan" {
+          emit("crosswind", a.start, a.end, radius: a.radius, life: 2 * HaesolFlameWave.spacing + HaesolFlameWave.travel)
+          for delay in [HaesolFlameWave.spacing, 2 * HaesolFlameWave.spacing] {
+            delayed.append(.init(kind: "fanPulse", start: a.start, end: a.end, due: elapsed + delay,
+                                 damage: a.damage, radius: a.radius))
+          }
+        }
+        let step = a.flightStep ?? 1
+        let previous = Set(a.struck ?? [])
+        let caught = enemies.filter {
+          !previous.contains($0.id) && HaesolFlameWave.touches($0, from: a.start, to: a.end, step: step)
+        }
+        for foe in caught { hit(foe.id, damage: a.damage, source: a.start) }
+        if step < HaesolFlameWave.steps {
+          var next = a
+          next.kind = "fanPulse"; next.flightStep = step + 1
+          next.struck = (a.struck ?? []) + caught.map(\.id)
+          next.due = a.due + HaesolFlameWave.travel / Double(HaesolFlameWave.steps)
+          delayed.append(next)
+        }
+      case "streamTick":
+        let age = Double(a.flightStep ?? 1)*HaesolFlameStream.interval
+        let vector = HaesolPoint.zero.toward(.init(x:a.end.x-a.start.x,y:a.end.y-a.start.y),by:1)
+        let ids = enemies.filter { HaesolFlameStream.touches($0,from:a.start,to:a.end,age:age) }.map(\.id)
+        for id in ids {
+          if let i = enemies.firstIndex(where:{ $0.id == id }) {
+            let foe = enemies[i]
+            let push = foe.kind == "boss" ? 1.5 : 6.0
+            enemies[i].position = walk(from:foe.position,delta:.init(x:vector.x*push,y:vector.y*push),radius:foe.radius)
+          }
+          hit(id,damage:a.damage,source:a.start)
+        }
+      case "return", "splitReturn", "crosswind":
+        if hasFlame { effects.removeAll { $0.kind == "crescent" && $0.to == a.start } }
+        if a.kind == "crosswind" { line(a.kind, a.start, a.end, width: a.radius, damage: a.damage) }
+        launchFireball("solarReturn", from: a.kind == "crosswind" ? a.end : a.start, to: player,
+                       width: a.radius, damage: a.damage)
+        if a.kind == "splitReturn" {
+          let dx = player.x-a.start.x, dy = player.y-a.start.y, distance = max(1,hypot(dx,dy))
+          for side in [-1.0,1.0] {
+            let wing = bound(player.offset(-dy/distance*72*side,dx/distance*72*side),margin:6)
+            launchFireball("returnWing",from:a.start,to:wing,width:12,damage:a.damage*0.30)
+          }
+        }
+      case "solarFlight", "homingReturn":
+        let step = a.flightStep ?? 1
+        let end = a.kind == "homingReturn" ? player : a.end
+        if a.kind == "homingReturn",let i = effects.firstIndex(where:{ $0.id == a.visualID }) { effects[i].to = end }
+        let distance = a.start.distance(to:end)
+        let from = a.lastPoint ?? a.start.toward(end, by: distance * Double(step - 1) / 6)
+        let to = a.start.toward(end, by: distance * Double(step) / 6)
+        var struck = a.struck ?? []
+        let caught = enemies.filter {
+          $0.position.distanceToLine(from,to) < a.radius + $0.radius && !struck.contains($0.id)
+        }
+        for foe in caught {
+          struck.append(foe.id)
+          hit(foe.id, damage:a.damage, source:a.start)
+        }
+        if step < 6 {
+          var next = a
+          next.flightStep = step + 1
+          next.struck = struck
+          next.lastPoint = to
+          next.due = a.due + 1.0/30
+          delayed.append(next)
+        }
+      default:
+        emit(
+          a.kind, a.start, a.end, radius: a.radius, damage: a.damage,
+          life: a.kind == "sun" ? 2 : 0.40)
+        area(a.end, a.radius, a.damage, stun: a.kind == "sun" || a.kind == "snare" ? 1.5 : 0)
+      }
+    }
+  }
+  private mutating func support() {
+    // 만남 이후 합류하는 네 동료. 멀찍이 떨어진 투사체와 보호/치유 신호도 독립적으로 보인다.
+    let departed = stageID == 36 ? escortCount : 0
+    let count = [3, 8, 14, 19].filter { stageID >= $0 }.count - departed
+    guard count > 0, elapsed >= nextAlly else { return }
+    guard let ally = HaesolCompanion(rawValue: departed + allySequence % count) else { return }
+    allySequence += 1
+    nextAlly = elapsed + max(5, 12 - Double(count))
+    let origin = ally.feet(in: self)
+    if ally == .cleric {
+      hp = min(maxHP, hp + 9)
+      emit(ally.skill, origin, player, radius: 52, life: ally.duration)
+    } else if let target = enemies.min(by: {
+      $0.position.distance(to: player) < $1.position.distance(to: player)
+    }), target.position.distance(to: player) < 340 {
+      if ally == .warrior {
+        emit(ally.skill, origin, player, radius: 68, life: ally.duration)
+        area(player, 68, 20, stun: 1.5)
+        safeUntil = max(safeUntil, elapsed + 0.7)
+      } else if ally == .archer {
+        line(ally.skill, origin, target.position, width: 7, damage: 28, life: ally.duration)
+      } else {
+        emit(ally.skill, origin, target.position, radius: 60, life: ally.duration)
+        area(target.position, 60, 27, stun: 0.5)
+      }
+    }
+  }
+  private mutating func collect() {
+    var pickedUp = 0
+    for i in drops.indices.reversed() {
+      let d = drops[i].position.distance(to: player)
+      if d < 24 {
+        xp += drops[i].value
+        pickedUp += drops[i].currencyValue
+        drops.remove(at: i)
+      } else if d < (drops[i].currencyValue > 0 ? 62 : 130) + reachBonus {
+        drops[i].position = drops[i].position.toward(player, by: min(7.8, d))
+      }
+    }
+    if pickedUp > 0 {
+      recoveredCoins = salvageCollected + pickedUp
+      emit("salvage", player, player, radius: 20, life: 0.29)
+    }
+  }
+}
+
+extension HaesolBattle {
+  private func canAwaken(_ r: Recipe) -> Bool {
+    stones > 0 && skills[r.skill] == 4 && ((passives[r.passive] ?? 0)>0 || carriedOffers?.contains(r.result)==true)
+      && awakenings[r.skill] == nil
+  }
+  private mutating func proposeCards() {
+    let recipes = Self.recipes.filter(canAwaken)
+    if !recipes.isEmpty {
+      xpChoice = false
+      cards = recipes.map {
+        .init(id: "awaken." + $0.result, title: Self.skillName($0.result, hasFlame: hasFlame),
+              detail: "각성 · " + (Self.skillDescription($0.result, hasFlame: hasFlame) ?? $0.detail))
+      }
+      if cards.count > 1 || (skills.keys.contains { awakenings[$0] == nil && skills[$0] != 4 }) {
+        cards.append(.init(id: "hold", title: "각성석 보관", detail: "다음 레벨에 다시 선택합니다."))
+      }
+      if postponedLevel == battleLevel { cards = [] } else { return }
+    }
+    guard xp >= nextXP else { return }
+    xpChoice = true
+    var candidates: [HaesolCard] = []
+    for skill in pool {
+      let level = skills[skill] ?? 0
+      if level >= 4 || (level == 0 && skills.count >= 3) { continue }
+      guard let i = Self.skillIDs.firstIndex(of: skill) else { continue }
+      candidates.append(
+        .init(
+          id: skill, title: Self.skillName(skill, hasFlame: hasFlame) + " " + String(level + 1) + "단계",
+          detail: Self.skillDescription(skill, hasFlame: hasFlame) ?? Self.descriptions[i]))
+    }
+    for (i, id) in Self.passiveIDs.enumerated() {
+      if stageID == 1 && (id == "brace" || id == "magnet") { continue }
+      let level = passives[id] ?? 0
+      if level >= 2 || (level == 0 && passives.count >= 3) { continue }
+      let matches = Self.recipes.filter {
+        $0.passive == id && skills[$0.skill] != nil && awakenings[$0.skill] == nil
+      }
+      let hint = matches.first.map { " · " + Self.skillName($0.skill, hasFlame: hasFlame)
+        + " → " + Self.skillName($0.result, hasFlame: hasFlame) } ?? ""
+      candidates.append(
+        .init(
+          id: id, title: Self.passiveNames[i] + " " + String(level + 1) + "단계",
+          detail: Self.passiveDescriptions[i] + hint))
+    }
+    var chosen: [HaesolCard] = []
+    if let first = candidates.filter({ skills[$0.id] != nil }).max(by: {
+      (skills[$0.id] ?? 0) < (skills[$1.id] ?? 0)
+    }) {
+      chosen.append(first)
+      candidates.removeAll { $0.id == first.id }
+    }
+    if !passiveHintShown, (skills[starter] ?? 0) >= 3, passives.count < 3,
+      let partner = candidates.first(where: { card in
+        Self.recipes.contains { $0.skill == starter && $0.passive == card.id }
+      })
+    {
+      chosen.append(partner)
+      candidates.removeAll { $0.id == partner.id }
+      passiveHintShown = true
+    }
+    while chosen.count < 3 && !candidates.isEmpty {
+      let index = Int(random.fraction() * Double(candidates.count))
+      chosen.append(candidates.remove(at: index))
+    }
+    if chosen.count < 3 {
+      chosen.append(.init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 28%만큼 회복합니다."))
+    }
+    if chosen.count < 3 {
+      chosen.append(.init(id: "sharpen", title: "날 세우기", detail: "이 작전 동안 검과 도구의 피해가 증가합니다."))
+    }
+    if chosen.count < 3 {
+      chosen.append(.init(id: "fortify", title: "호흡 정돈", detail: "최대 체력과 현재 체력이 12 증가합니다."))
+    }
+    if frontStrength > 0, hp < maxHP * 0.55, !chosen.contains(where: { $0.id == "recover" }) {
+      chosen[chosen.count - 1] = .init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 28%만큼 회복합니다.")
+    }
+    cards = chosen
+  }
+  /// 대기 중인 화면이 제안한 항목만 적용한다. 중복 탭, 오래된 카드 및 종료 후 입력은 무시한다.
+  public mutating func choose(_ id: String) {
+    guard !paused, outcome == "playing", cards.contains(where: { $0.id == id }) else { return }
+    if !xpChoice {
+      if id == "hold" {
+        carriedOffers = nil
+        postponedLevel = battleLevel
+        cards = []
+        return
+      }
+      guard let recipe = Self.recipes.first(where: { "awaken." + $0.result == id && canAwaken($0) })
+      else { return }
+      stones -= 1
+      awakenings[recipe.skill] = recipe.result
+      carriedOffers = nil
+      emit("awakening", player, player, radius: 65, life: 0.55)
+    } else {
+      guard xp >= nextXP else { return }
+      xp -= nextXP
+      battleLevel += 1
+      if Self.skillIDs.contains(id) {
+        skills[id, default: 0] += 1
+      } else if Self.passiveIDs.contains(id) {
+        passives[id, default: 0] += 1
+      } else if id == "recover" {
+        hp = min(maxHP, hp + maxHP * 0.28)
+      } else if id == "fortify" {
+        maxHP += 12
+        hp += 12
+      } else if id == "sharpen" {
+        powerBonus += 1
+      }
+      emit("level", player, player, radius: 35, life: 0.45)
+    }
+    cards = []
+    xpChoice = false
+  }
+}
