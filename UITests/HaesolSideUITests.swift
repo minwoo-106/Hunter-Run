@@ -1,14 +1,24 @@
 import XCTest
 
 final class HaesolSideUITests: XCTestCase {
+    @MainActor private func openSideStory(_ app: XCUIApplication) {
+        let activity = app.buttons["nav.2"]
+        XCTAssertTrue(activity.waitForExistence(timeout: 12))
+        activity.tap()
+        let choice = app.segmentedControls["activity.destination"].buttons["외전"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.tap()
+        let enter = app.buttons["activity.haesol.enter"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 5))
+        enter.tap()
+    }
+
     @MainActor private func launchCamp(_ extra: [String] = [], readPrologue: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-skip-title", "--ui-testing-skip-welcome",
             "--ui-testing-silent-audio", "--ui-testing-save", UUID().uuidString] + extra
         app.launch()
-        let entry = app.buttons["nav.5"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 12))
-        entry.tap()
+        openSideStory(app)
         if readPrologue && !extra.contains("--ui-testing-haesol-report-36") {
             finishPrologue(app)
         }
@@ -31,7 +41,7 @@ final class HaesolSideUITests: XCTestCase {
         let line = app.staticTexts["haesol.prologue.line"].label
         app.terminate()
         app.launch()
-        app.buttons["nav.5"].tap()
+        openSideStory(app)
         XCTAssertTrue(next.waitForExistence(timeout: 8))
         XCTAssertEqual(app.staticTexts["haesol.prologue.line"].label, line)
         finishPrologue(app)
@@ -39,13 +49,13 @@ final class HaesolSideUITests: XCTestCase {
         let codex = app.buttons["nav.4"]
         XCTAssertTrue(codex.waitForExistence(timeout: 8))
         codex.tap()
-        app.buttons["nav.5"].tap()
+        openSideStory(app)
         XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 8))
         XCTAssertFalse(next.exists)
         app.buttons["haesol.home"].tap()
-        XCTAssertTrue(app.navigationBars["도감"].waitForExistence(timeout: 8))
-        XCTAssertTrue(codex.isSelected)
-        app.buttons["nav.5"].tap()
+        XCTAssertTrue(app.buttons["activity.haesol.enter"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["nav.2"].isSelected)
+        openSideStory(app)
         XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 8))
         app.buttons["haesol.tab.수첩"].tap()
         app.buttons["haesol.journal.prologue"].tap()
@@ -87,9 +97,7 @@ final class HaesolSideUITests: XCTestCase {
         let line = app.staticTexts["haesol.line"].label
         app.terminate()
         app.launch()
-        let entry = app.buttons["nav.5"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        entry.tap()
+        openSideStory(app)
         XCTAssertTrue(speaker.waitForExistence(timeout: 8))
         XCTAssertEqual(speaker.label, expectedSpeaker)
         XCTAssertEqual(app.staticTexts["haesol.line"].label, line)
@@ -157,9 +165,7 @@ final class HaesolSideUITests: XCTestCase {
         XCTAssertTrue(finish.waitForExistence(timeout: 4))
         app.terminate()
         app.launch()
-        let entry = app.buttons["nav.5"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
+        openSideStory(app)
         XCTAssertTrue(finish.waitForExistence(timeout: 8))
         finish.tap()
         XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 4))
@@ -210,9 +216,7 @@ final class HaesolSideUITests: XCTestCase {
         app.launchArguments = ["--ui-testing-skip-title", "--ui-testing-skip-welcome", "--ui-testing-silent-audio",
             "--ui-testing-save", UUID().uuidString]
         app.launch()
-        let entry = app.buttons["nav.5"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 12))
-        entry.tap()
+        openSideStory(app)
         finishPrologue(app)
         let brief = app.buttons["haesol.brief"]
         XCTAssertTrue(brief.waitForExistence(timeout: 10))
@@ -224,10 +228,9 @@ final class HaesolSideUITests: XCTestCase {
         shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
         pause.tap()
         app.buttons["haesol.saveExit"].tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["activity.haesol.enter"].waitForExistence(timeout: 5))
         app.terminate(); app.launch()
-        XCTAssertTrue(entry.waitForExistence(timeout: 10))
-        entry.tap()
+        openSideStory(app)
         let resume = app.buttons["haesol.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 8)); resume.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 4))

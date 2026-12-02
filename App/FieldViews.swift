@@ -12,20 +12,9 @@ struct HunterTabBar: View {
                 Button { onSelect(index) } label: {
                     item(labels[index], icon: icons[index], activity: index == 2, selected: model.selectedTab == index)
                 }
-                    .accessibilityLabel(labels[index]).accessibilityIdentifier("nav.\(index)")
-                    .accessibilityAddTraits((model.selectedTab == index) ? .isSelected : [])
+                .accessibilityLabel(labels[index]).accessibilityIdentifier("nav.\(index)")
+                .accessibilityAddTraits((model.selectedTab == index) ? .isSelected : [])
             }
-            Button {
-                model.interfaceFeedback()
-                var entry = Transaction()
-                entry.disablesAnimations = true
-                withTransaction(entry) { model.showHaesol = true }
-            } label: {
-                item("외전", icon: "sunrise.fill")
-            }
-            .disabled(model.growthLocked)
-            .accessibilityLabel("외전").accessibilityHint("해솔 키우기를 엽니다")
-            .accessibilityIdentifier("nav.5")
         }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
             .buttonStyle(.plain).disabled(isTransitioning)
             .background(Theme.ink.opacity(0.98))

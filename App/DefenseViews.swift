@@ -1,21 +1,41 @@
 import SwiftUI
 
-/// One activity destination replaces the retired indoor-running entry; no new global tab.
 struct SetupView: View {
+    private enum Destination: Hashable { case outdoor, defense, sideStory }
     @EnvironmentObject var model: AppModel
-    @State private var indoor = false
+    @State private var destination: Destination = .outdoor
     @State private var defensePath: [Int] = []
     var body: some View {
         VStack(spacing: 0) {
-            Picker("활동 선택", selection: $indoor) {
-                Text("야외 활동").tag(false)
-                Text("지부 방어 작전").tag(true)
+            Picker("활동 선택", selection: $destination) {
+                Text("야외 활동").tag(Destination.outdoor)
+                Text("지부 방어 작전").tag(Destination.defense)
+                Text("외전").tag(Destination.sideStory)
             }.pickerStyle(.segmented).padding(.horizontal, 20).padding(.top, 8)
                 .accessibilityIdentifier("activity.destination")
-            if indoor { NavigationStack(path: $defensePath) { DefenseHubView(runtime: model.defenseRuntime) } }
-            else { OutdoorSetupView() }
+            switch destination {
+            case .outdoor: OutdoorSetupView()
+            case .defense: NavigationStack(path: $defensePath) { DefenseHubView(runtime: model.defenseRuntime) }
+            case .sideStory:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("해솔 키우기").font(.largeTitle.bold())
+                        Text("스물두 살 강해솔의 첫 출격부터 함께하는 가로 화면 액션 RPG.")
+                            .foregroundStyle(Theme.muted)
+                        Button {
+                            model.interfaceFeedback()
+                            var entry = Transaction()
+                            entry.disablesAnimations = true
+                            withTransaction(entry) { model.showHaesol = true }
+                        } label: {
+                            Label("외전 입장", systemImage: "sunrise.fill").frame(maxWidth: .infinity)
+                        }.buttonStyle(GameButtonStyle(primary: true)).disabled(model.growthLocked)
+                            .accessibilityIdentifier("activity.haesol.enter")
+                    }.padding(22)
+                }.frame(maxWidth: .infinity).labyrinthScreen(artwork: "HSFirstCampus")
+            }
         }.background(Theme.ink)
-            .onAppear { model.selectedEnvironment = .outdoor; if model.save.profile.defense?.active != nil || model.save.profile.defense?.pendingReport != nil { indoor = true } }
+            .onAppear { model.selectedEnvironment = .outdoor; if model.save.profile.defense?.active != nil || model.save.profile.defense?.pendingReport != nil { destination = .defense } }
             .onChange(of: model.showDefense) { _, presented in
                 // A started operation returns to the hub, never its now-stale briefing.
                 if presented { defensePath.removeAll() }
