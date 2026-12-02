@@ -126,7 +126,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             return true
         } catch {
             archive.battle?.setPaused(true); steering = .zero; sound.quiet()
-            error = "출격 기록을 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해주세요."
+            self.error = "출격 기록을 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해주세요."
             return false
         }
     }

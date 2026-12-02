@@ -176,23 +176,42 @@ private struct HaesolDialogueView: View {
     @ObservedObject var runtime: HaesolRuntime
     @State private var dayPage: Int?
     private var after: Bool { runtime.screen == .afterword }
+
+    private var availableDayOff: HaesolDayOff? {
+        guard after, runtime.archive.line + 1 == runtime.dialogue.count else { return nil }
+        return HaesolDayOff.all.first { $0.id == runtime.stage.id && $0.available(in: runtime.profile) }
+    }
+
     var body: some View {
-        let last = after && runtime.archive.line + 1 == runtime.dialogue.count
-        let story = last ? HaesolDayOff.all.first { $0.id == runtime.stage.id && $0.available(in: runtime.profile) } : nil
+        let story = availableDayOff
         if let index = dayPage, let story {
-            HaesolStoryPage(stage: runtime.stage, after: false, index: index, replay: true,
-                dayOff: story, returnsToReport: true, next: {
-                    if index + 1 < story.lines.count { dayPage = index + 1 }
-                    else { dayPage = nil; runtime.turnPage() }
-                }, back: { dayPage = nil }, skip: nil)
-                .task(id: index) { runtime.sound.speak(story.lines[index]) }
-                .onDisappear { runtime.sound.quiet() }
+            dayOffPage(story, at: index)
         } else {
-            HaesolStoryPage(stage: runtime.stage, after: after, index: runtime.archive.line,
-                replay: false, next: runtime.turnPage, back: after ? nil : runtime.cancelBriefing,
-                skip: story != nil ? { dayPage = 0 } :
-                    (!after && runtime.profile.cleared.contains(runtime.stage.id) ? runtime.deploy : nil))
+            dialoguePage(dayOff: story)
         }
+    }
+
+    private func dialoguePage(dayOff: HaesolDayOff?) -> HaesolStoryPage {
+        let skip: (() -> Void)?
+        if dayOff != nil {
+            skip = { dayPage = 0 }
+        } else if !after && runtime.profile.cleared.contains(runtime.stage.id) {
+            skip = runtime.deploy
+        } else {
+            skip = nil
+        }
+        return HaesolStoryPage(stage: runtime.stage, after: after, index: runtime.archive.line,
+            replay: false, next: runtime.turnPage, back: after ? nil : runtime.cancelBriefing, skip: skip)
+    }
+
+    private func dayOffPage(_ story: HaesolDayOff, at index: Int) -> some View {
+        HaesolStoryPage(stage: runtime.stage, after: false, index: index, replay: true,
+            dayOff: story, returnsToReport: true, next: {
+                if index + 1 < story.lines.count { dayPage = index + 1 }
+                else { dayPage = nil; runtime.turnPage() }
+            }, back: { dayPage = nil }, skip: nil)
+            .task(id: index) { runtime.sound.speak(story.lines[index]) }
+            .onDisappear { runtime.sound.quiet() }
     }
 }
 
