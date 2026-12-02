@@ -1,0 +1,235 @@
+import XCTest
+
+final class HaesolSideUITests: XCTestCase {
+    @MainActor private func launchCamp(_ extra: [String] = [], readPrologue: Bool = true) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-skip-title", "--ui-testing-skip-welcome",
+            "--ui-testing-silent-audio", "--ui-testing-save", UUID().uuidString] + extra
+        app.launch()
+        let entry = app.buttons["nav.5"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        entry.tap()
+        if readPrologue && !extra.contains("--ui-testing-haesol-report-36") {
+            finishPrologue(app)
+        }
+        return app
+    }
+
+    @MainActor private func finishPrologue(_ app: XCUIApplication) {
+        let next = app.buttons["haesol.prologue.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        for _ in 0..<10 where next.exists { next.tap() }
+        XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor func testCampusRemembersItsPageAndOnlyOpensAutomaticallyOnce() {
+        let app = launchCamp(readPrologue: false)
+        let next = app.buttons["haesol.prologue.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.images["haesol.prologue.art"].exists)
+        next.tap()
+        let line = app.staticTexts["haesol.prologue.line"].label
+        app.terminate()
+        app.launch()
+        app.buttons["nav.5"].tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["haesol.prologue.line"].label, line)
+        finishPrologue(app)
+        app.buttons["haesol.home"].tap()
+        let codex = app.buttons["nav.4"]
+        XCTAssertTrue(codex.waitForExistence(timeout: 8))
+        codex.tap()
+        app.buttons["nav.5"].tap()
+        XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 8))
+        XCTAssertFalse(next.exists)
+        app.buttons["haesol.home"].tap()
+        XCTAssertTrue(app.navigationBars["도감"].waitForExistence(timeout: 8))
+        XCTAssertTrue(codex.isSelected)
+        app.buttons["nav.5"].tap()
+        XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 8))
+        app.buttons["haesol.tab.수첩"].tap()
+        app.buttons["haesol.journal.prologue"].tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["haesol.prologue.line"].label.contains("난 강해솔, 스물둘"))
+    }
+
+    @MainActor private func deploy(_ app: XCUIApplication) {
+        let next = app.buttons["haesol.next"]
+        for _ in 0..<48 {
+            if app.buttons["haesol.pause"].exists { break }
+            guard next.waitForExistence(timeout: 2) else { break }
+            XCTAssertTrue(next.isHittable)
+            next.tap()
+        }
+        XCTAssertTrue(app.buttons["haesol.pause"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor private func withdraw(_ app: XCUIApplication) {
+        app.buttons["haesol.pause"].tap()
+        app.buttons["haesol.retreat"].tap()
+        let confirm = app.buttons["현재 성과로 귀환"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["haesol.retry"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testFirstBriefingShowsSpeakerThenPersistsOnReturnAndRelaunch() {
+        let app = launchCamp()
+        let brief = app.buttons["haesol.brief"]
+        XCTAssertTrue(brief.waitForExistence(timeout: 8))
+        brief.tap()
+        let speaker = app.staticTexts["haesol.speaker"]
+        XCTAssertTrue(speaker.waitForExistence(timeout: 4))
+        XCTAssertFalse(speaker.label.isEmpty)
+        app.buttons["haesol.next"].tap()
+        let expectedSpeaker = speaker.label
+        XCTAssertFalse(expectedSpeaker.isEmpty)
+        let line = app.staticTexts["haesol.line"].label
+        app.terminate()
+        app.launch()
+        let entry = app.buttons["nav.5"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        XCTAssertTrue(speaker.waitForExistence(timeout: 8))
+        XCTAssertEqual(speaker.label, expectedSpeaker)
+        XCTAssertEqual(app.staticTexts["haesol.line"].label, line)
+        app.buttons["haesol.briefBack"].tap()
+        XCTAssertTrue(brief.waitForExistence(timeout: 5))
+        app.buttons["haesol.tab.수첩"].tap()
+        app.buttons["기술"].tap()
+        XCTAssertTrue(app.staticTexts["haesol.journal.skills"].exists)
+        app.buttons["동료"].tap()
+        XCTAssertFalse(app.buttons["haesol.journal.bond.3"].exists)
+        XCTAssertFalse(app.staticTexts["앞치마 주머니"].exists)
+        let unlockHint = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "3번 작전을 마치면")).firstMatch
+        XCTAssertTrue(unlockHint.waitForExistence(timeout: 3))
+        app.buttons["쉬는 날"].tap()
+        XCTAssertFalse(app.buttons["haesol.journal.life.2"].exists)
+        XCTAssertFalse(app.staticTexts["알람이 일곱 번 울린 토요일"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2번 작전을 마치면 다음 쉬는 날")).firstMatch.exists)
+    }
+
+    @MainActor func testWithdrawCanRetrySameMissionThenOpenTraining() {
+        let app = launchCamp()
+        let brief = app.buttons["haesol.brief"]
+        XCTAssertTrue(brief.waitForExistence(timeout: 8))
+        brief.tap()
+        deploy(app)
+        withdraw(app)
+        XCTAssertEqual(app.images["haesol.report.art"].label, "22세 해솔 · 작전 미완료")
+        XCTAssertTrue(app.descendants(matching: .any)["haesol.receipt.coins"].firstMatch.exists)
+        app.buttons["haesol.retry"].tap()
+        XCTAssertTrue(app.staticTexts["haesol.speaker"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["haesol.speaker"].label.isEmpty)
+        deploy(app)
+        withdraw(app)
+        app.buttons["haesol.report.training"].tap()
+        XCTAssertTrue(app.staticTexts["haesol.training"].waitForExistence(timeout: 4))
+        app.buttons["haesol.tab.작전"].tap()
+        XCTAssertTrue(brief.isHittable)
+    }
+
+    @MainActor func testFinalReportKeepsEndingReadableAfterRelaunch() {
+        let app = launchCamp(["--ui-testing-haesol-report-36"])
+        let afterword = app.buttons["haesol.afterword"]
+        XCTAssertTrue(afterword.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.images["haesol.report.art"].label, "28세 해솔 · 승리")
+        let rows = app.descendants(matching: .any)
+        XCTAssertEqual(rows["haesol.receipt.field"].firstMatch.value as? String, "+0")
+        XCTAssertEqual(rows["haesol.receipt.coins"].firstMatch.value as? String,
+                       rows["haesol.receipt.base"].firstMatch.value as? String)
+        XCTAssertFalse(app.buttons["haesol.retry"].exists)
+        afterword.tap()
+        let next = app.buttons["haesol.next"]
+        let finish = app.buttons["haesol.ending.finish"]
+        let illustration = app.images["haesol.ending.illustration"]
+        var reachedIllustration = false
+        for _ in 0..<48 {
+            if finish.exists { break }
+            guard next.waitForExistence(timeout: 2) else { break }
+            let line = app.staticTexts["haesol.line"]
+            if line.label.contains("한꺼번에 빨려 들어갔다") { reachedIllustration = true }
+            XCTAssertEqual(illustration.exists, reachedIllustration)
+            if reachedIllustration { XCTAssertFalse(illustration.frame.intersects(line.frame)) }
+            next.tap()
+        }
+        XCTAssertTrue(reachedIllustration)
+        XCTAssertTrue(finish.waitForExistence(timeout: 4))
+        app.terminate()
+        app.launch()
+        let entry = app.buttons["nav.5"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 8))
+        finish.tap()
+        XCTAssertTrue(app.buttons["haesol.brief"].waitForExistence(timeout: 4))
+        app.buttons["haesol.tab.수첩"].tap()
+        let journal = app.buttons["haesol.journal.outro"]
+        XCTAssertTrue(journal.waitForExistence(timeout: 4))
+        if !journal.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        journal.tap()
+        let page = app.staticTexts["haesol.line"]
+        XCTAssertTrue(page.waitForExistence(timeout: 4))
+        let first = page.label
+        app.buttons["haesol.next"].tap()
+        XCTAssertNotEqual(page.label, first)
+        for _ in 0..<12 {
+            if illustration.exists { break }
+            app.buttons["haesol.next"].tap()
+        }
+        XCTAssertTrue(illustration.exists)
+        XCTAssertTrue(page.label.contains("한꺼번에 빨려 들어갔다"))
+        app.buttons["haesol.briefBack"].tap()
+        XCTAssertTrue(journal.waitForExistence(timeout: 3))
+        app.buttons["동료"].tap()
+        let firstBond = app.buttons["haesol.journal.bond.3"]
+        XCTAssertTrue(firstBond.waitForExistence(timeout: 3))
+        firstBond.tap()
+        XCTAssertTrue(app.staticTexts["앞치마 주머니"].waitForExistence(timeout: 3))
+        XCTAssertTrue(page.label.contains("앞치마 끈"))
+        app.buttons["haesol.next"].tap()
+        XCTAssertEqual(app.staticTexts["haesol.speaker"].label, "도겸 · 전사")
+        app.buttons["haesol.briefBack"].tap()
+        XCTAssertTrue(firstBond.waitForExistence(timeout: 3))
+        app.buttons["쉬는 날"].tap()
+        let firstDay = app.buttons["haesol.journal.life.2"]
+        XCTAssertTrue(firstDay.waitForExistence(timeout: 3))
+        firstDay.tap()
+        let dayArt = app.images["haesol.life.illustration"]
+        XCTAssertTrue(dayArt.waitForExistence(timeout: 3))
+        XCTAssertTrue(page.label.contains("그만 울리라고"))
+        XCTAssertFalse(dayArt.frame.intersects(page.frame))
+        app.buttons["haesol.next"].tap()
+        XCTAssertTrue(page.label.contains("일곱 번째 알람"))
+        app.buttons["haesol.briefBack"].tap()
+        XCTAssertTrue(firstDay.waitForExistence(timeout: 3))
+    }
+
+    @MainActor func testFirstSortieCanPauseExitAndRecoverWithoutStartingAgain() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-skip-title", "--ui-testing-skip-welcome", "--ui-testing-silent-audio",
+            "--ui-testing-save", UUID().uuidString]
+        app.launch()
+        let entry = app.buttons["nav.5"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        entry.tap()
+        finishPrologue(app)
+        let brief = app.buttons["haesol.brief"]
+        XCTAssertTrue(brief.waitForExistence(timeout: 10))
+        brief.tap()
+        deploy(app)
+        let pause = app.buttons["haesol.pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
+        pause.tap()
+        app.buttons["haesol.saveExit"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        app.terminate(); app.launch()
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        let resume = app.buttons["haesol.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8)); resume.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 4))
+    }
+}

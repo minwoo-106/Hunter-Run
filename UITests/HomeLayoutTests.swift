@@ -107,10 +107,14 @@ final class HomeLayoutTests: XCTestCase {
         print("LAYOUT home.version frame=\(version.frame) nav=\(run.frame)")
         XCTAssertLessThanOrEqual(version.frame.maxY, run.frame.minY, "Home content overlaps central activity")
         XCTAssertFalse(app.buttons["home.run"].exists)
-        let labels = ["홈", "헌터", "헌터 활동", "협회 관리", "도감"]
-        for index in 0..<5 {
-            XCTAssertEqual(app.buttons["nav.\(index)"].label, labels[index])
-            if index > 0 { XCTAssertGreaterThan(app.buttons["nav.\(index)"].frame.midX, app.buttons["nav.\(index - 1)"].frame.midX) }
+        let labels = ["홈", "헌터", "헌터 활동", "협회 관리", "도감", "외전"]
+        for index in labels.indices {
+            let item = app.buttons["nav.\(index)"]
+            XCTAssertEqual(item.label, labels[index])
+            XCTAssertGreaterThanOrEqual(item.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(item.frame.height, 44)
+            XCTAssertTrue(item.isHittable)
+            if index > 0 { XCTAssertGreaterThan(item.frame.midX, app.buttons["nav.\(index - 1)"].frame.midX) }
         }
         XCTAssertGreaterThanOrEqual(app.buttons["home.settings"].frame.width, 44)
         XCTAssertTrue(run.isHittable)

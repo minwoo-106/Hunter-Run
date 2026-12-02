@@ -24,6 +24,7 @@ private struct CharacterVoiceCatalog: Decodable {
     @Published var selectedTab = 0
     @Published var showRun = false
     @Published var showDefense = false
+    @Published var showHaesol = false
     lazy var defenseRuntime = DefenseRuntime(model: self)
     @Published var showAssociation = false
     @Published var showSettings = false
@@ -90,6 +91,7 @@ private struct CharacterVoiceCatalog: Decodable {
     @Published var hapticsEnabled = UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true
     let lobbyMusic = LobbyMusicPlayer()
     private var sceneActive = true
+    private var sideBattlePlaying = false
     private var testingAudio = false
     var indoorRemaining: Double { IndoorDailyLimit.remaining(in: save.profile, on: Date()) }
     var indoorBudgetText: String {
@@ -112,7 +114,7 @@ private struct CharacterVoiceCatalog: Decodable {
     func refreshLobbyMusic() {
         var context = LobbyMusicContext()
         context.tab = selectedTab; context.associationPresented = showAssociation
-        context.runPresented = showRun || showDefense; context.hasRun = engine != nil
+        context.runPresented = showRun || showDefense || showHaesol; context.hasRun = engine != nil
         context.foreground = sceneActive; context.enabled = homeMusicEnabled; context.testingVoice = testingAudio
         if context.shouldPlay {
             lobbyMusic.play(volume: Float(homeMusicVolume))
@@ -132,7 +134,11 @@ private struct CharacterVoiceCatalog: Decodable {
     /// Only prevent automatic locking during a presented, unfinished activity.
     /// Backgrounding, results and normal browsing return control to iOS.
     func refreshActivityDisplay() {
-        UIApplication.shared.isIdleTimerDisabled = sceneActive && ((showRun && engine != nil && engine?.session.phase != .finished) || (showDefense && defenseRuntime.session?.paused == false))
+        UIApplication.shared.isIdleTimerDisabled = sceneActive && ((showRun && engine != nil && engine?.session.phase != .finished) || (showDefense && defenseRuntime.session?.paused == false) || (showHaesol && sideBattlePlaying))
+    }
+    func setSideBattlePlaying(_ value: Bool) {
+        sideBattlePlaying = value
+        refreshActivityDisplay()
     }
     func applyHomeMusic() {
         UserDefaults.standard.set(homeMusicEnabled, forKey: "homeMusicEnabled")

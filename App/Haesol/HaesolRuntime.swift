@@ -1,0 +1,257 @@
+import SwiftUI
+import AVFoundation
+import UIKit
+
+final class HaesolOrientation: NSObject, UIApplicationDelegate {
+    @MainActor private static var mask: UIInterfaceOrientationMask = .portrait
+    @MainActor func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask { Self.mask }
+    @MainActor static func setLandscape(_ enabled: Bool) {
+        mask = enabled ? .landscape : .portrait
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }) else { return }
+        var controller = scene.keyWindow?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    }
+}
+
+@MainActor final class HaesolRuntime: ObservableObject {
+    enum Screen { case entrance, prologue, camp, briefing, battle, report, afterword, ending }
+    @Published private(set) var screen: Screen = .entrance
+    @Published var error: String?
+    private(set) var archive = HaesolArchive()
+    private var repository: HaesolRepository?
+    private(set) var loadFailed = false
+    var steering = CGVector.zero
+    var aiming: HaesolPoint?
+    let sound = HaesolSound()
+    var haptic = true
+    private var nextHUD = 0.0
+    private var nextSave = 0.0
+    private var active = true
+    private var interruption: NSObjectProtocol?
+    var profile: HaesolProfile { archive.profile }
+    var battle: HaesolBattle? { archive.battle }
+    var stage: HaesolStage {
+        let id = archive.battle?.stageID ?? archive.receipt?.stageID ?? archive.briefingStage ?? 1
+        return HaesolCampaign.stages[id - 1]
+    }
+    var dialogue: [HaesolLine] { screen == .afterword ? stage.outro : stage.intro }
+
+    init() {
+        do {
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            var directory = base.appendingPathComponent("HunterRun/Haesol", isDirectory: true)
+            #if DEBUG && targetEnvironment(simulator)
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "--ui-testing-save"), args.indices.contains(i + 1),
+               let id = UUID(uuidString: args[i + 1]) {
+                directory = FileManager.default.temporaryDirectory.appendingPathComponent("HunterRunUITests/\(id.uuidString)/Haesol", isDirectory: true)
+            }
+            #endif
+            var disk = HaesolRepository(directory: directory)
+            archive = try disk.load()
+            #if DEBUG && targetEnvironment(simulator)
+            if let i = args.firstIndex(of: "--ui-testing-save"), args.indices.contains(i + 1),
+               UUID(uuidString: args[i + 1]) != nil, args.contains("--ui-testing-haesol-report-36"), disk.revision == 0 {
+                archive = try Self.endingTestArchive()
+                try disk.store(archive)
+            }
+            #endif
+            archive.battle?.setPaused(true)
+            repository = disk
+        } catch {
+            loadFailed = true
+            self.error = "해솔의 출격 기록을 열지 못했어요. 본편으로 돌아갔다 다시 열어주세요."
+        }
+        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in self?.pause() }
+        }
+    }
+    deinit { if let interruption { NotificationCenter.default.removeObserver(interruption) } }
+    #if DEBUG && targetEnvironment(simulator)
+    /// UI 회귀용 새 임시 저장소에서만, 실제 보상·해금 규칙을 거쳐 마지막 보고서에 도착한다.
+    private static func endingTestArchive() throws -> HaesolArchive {
+        var archive = HaesolArchive()
+        archive.prologuePage = nil
+        for stage in HaesolCampaign.stages {
+            if stage.id > 1 {
+                let previous = HaesolCampaign.stages[stage.id - 2]
+                while !archive.profile.canEnter(stage, difficulty: 0) {
+                    guard archive.profile.settle(runID: UUID(), stage: previous, difficulty: 0,
+                                                 victory: true, elapsed: previous.duration) != nil
+                    else { throw CocoaError(.coderInvalidValue) }
+                }
+            }
+            let before = archive.profile.level
+            guard let reward = archive.profile.settle(runID: UUID(), stage: stage, difficulty: 0,
+                                                      victory: true, elapsed: stage.duration)
+            else { throw CocoaError(.coderInvalidValue) }
+            if stage.id == 36 {
+                archive.receipt = HaesolReceipt(stageID: stage.id, difficulty: 0, won: true, first: reward.firstClear,
+                                                xp: reward.experience, coins: reward.coins, kills: 0,
+                                                seconds: stage.duration, previousLevel: before)
+            }
+        }
+        return archive
+    }
+    #endif
+    func enter() {
+        guard screen == .entrance else { return }
+        if archive.receipt != nil {
+            let atEnding = archive.showingAfterword && stage.id == 36 && archive.line >= stage.outro.count
+            screen = atEnding ? .ending : (archive.showingAfterword ? .afterword : .report)
+        }
+        else if archive.battle != nil { screen = .battle }
+        else if archive.briefingStage != nil { screen = .briefing }
+        else if archive.pendingProloguePage != nil && !loadFailed { screen = .prologue }
+        else { screen = .camp }
+    }
+    func nextProloguePage() {
+        guard screen == .prologue else { return }
+        var copy = archive
+        guard copy.advancePrologue() else { return }
+        if commit(copy), copy.pendingProloguePage == nil { screen = .camp }
+    }
+    @discardableResult private func commit(_ candidate: HaesolArchive) -> Bool {
+        guard !loadFailed, repository != nil else { return false }
+        do {
+            try repository!.store(candidate)
+            archive = candidate
+            objectWillChange.send()
+            return true
+        } catch {
+            archive.battle?.setPaused(true); steering = .zero; sound.quiet()
+            error = "출격 기록을 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해주세요."
+            return false
+        }
+    }
+    func learn(_ id: String) {
+        var copy = archive
+        guard copy.profile.train(id) else { return }
+        if commit(copy) { sound.effect("HSReward") }
+    }
+    func brief(_ stage: HaesolStage, difficulty: Int) {
+        guard archive.battle == nil, archive.receipt == nil, profile.canEnter(stage, difficulty: difficulty) else { return }
+        var copy = archive
+        copy.briefingStage = stage.id; copy.line = 0; copy.difficulty = difficulty
+        if commit(copy) { screen = .briefing; playLine() }
+    }
+    private func playLine() {
+        if dialogue.indices.contains(archive.line) { sound.speak(dialogue[archive.line]) }
+    }
+    func turnPage() {
+        guard screen == .briefing || screen == .afterword else { return }
+        if archive.line + 1 < dialogue.count {
+            var copy = archive; copy.line += 1
+            if commit(copy) { playLine() }
+        } else if screen == .afterword && stage.id == 36 {
+            var copy = archive; copy.line = stage.outro.count
+            if commit(copy) { sound.quiet(); screen = .ending }
+        } else if screen == .afterword { finishReport() } else { deploy() }
+    }
+    func cancelBriefing() {
+        var copy = archive; copy.briefingStage = nil; copy.line = 0
+        if commit(copy) { sound.quiet(); screen = .camp }
+    }
+    func deploy() {
+        guard screen == .briefing, archive.battle == nil, profile.canEnter(stage, difficulty: archive.difficulty) else { return }
+        var copy = archive
+        var generator = SystemRandomNumberGenerator()
+        guard copy.beginBattle(using: &generator) else { return }
+        if commit(copy) {
+            sound.quiet(); screen = .battle; steering = .zero; nextSave = 0; nextHUD = 0
+            sound.track(special: stage.isSpecial)
+        }
+    }
+    func tick(_ delta: Double) {
+        guard active, screen == .battle, archive.battle?.paused == false, archive.battle?.cards.isEmpty == true else { return }
+        let events = archive.battle?.advance(seconds: delta, moveX: Double(steering.dx), moveY: Double(steering.dy)) ?? []
+        play(events)
+        guard let run = archive.battle else { return }
+        if run.outcome != "playing" { settle(won: run.outcome == "won"); return }
+        if !run.cards.isEmpty { steering = .zero; aiming = nil }
+        nextHUD -= delta; nextSave -= delta
+        if nextSave <= 0 || !run.cards.isEmpty { nextSave = 8; _ = commit(archive) }
+        if nextHUD <= 0 || !run.cards.isEmpty { nextHUD = 0.15; objectWillChange.send() }
+    }
+    func pick(_ id: String) {
+        guard let run = battle, !run.paused, run.cards.contains(where: { $0.id == id }) else { return }
+        var copy = archive; copy.battle?.choose(id)
+        if let forms = copy.battle?.awakenings.values {
+            copy.discoveredAwakenings = (copy.discoveredAwakenings ?? []).union(forms)
+        }
+        if commit(copy) { sound.effect("HSReward") }
+    }
+    private func play(_ events: [HaesolHit]) {
+        guard !events.isEmpty else { return }
+        let kinds = Set(events.map(\.kind))
+        for role in HaesolCompanion.allCases where kinds.contains(role.skill) {
+            switch role {
+            case .warrior: sound.effect("HSPatrolGuard")
+            case .archer: sound.effect("HSPatrolArrow")
+            case .mage: sound.effect("HSPatrolCrystal")
+            case .cleric: sound.effect("HSPatrolBloom")
+            }
+        }
+        if kinds.contains("salvage") { sound.effect("HSFieldCoin") }
+        if kinds.contains("sunBeam") { sound.effect("HSSunrise") }
+        if kinds.contains("sun"), haptic { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
+        if kinds.contains("break") { sound.effect("HSArmor") }
+        else if kinds.contains("kill") { sound.effect("HSCrit") }
+        else if kinds.contains("hit") { sound.effect("HSHit") }
+        // 같은 비도에 묶인 적들은 한 프레임에 들어온다. 지속 피해는 별도 소리를 내지 않는다.
+        let burningKnot = events.contains { $0.kind == "thread" && $0.flame == true }
+        if burningKnot { sound.effect("HSFlameKnot") }
+        if events.contains(where: { $0.kind == "crosswind" && $0.flame == true }) { sound.effect("HSFlameStream") }
+        if kinds.contains("sunset") { sound.effect("HSMeteorImpact") }
+        if kinds.contains("lionRoar") { sound.effect("HSVocalRoar") }
+        else if !kinds.isDisjoint(with: ["lionCharge","lionFlank"]) { sound.effect("HSFlameLion") }
+        if events.contains(where: { $0.kind == "echo" && $0.flame == true }) { sound.effect("HSSolarCut") }
+        else if !kinds.isDisjoint(with: ["draw","echo","duel","smash","crescent"]) { sound.effect("HSSlash") }
+        else if !kinds.isDisjoint(with: ["orbit","twin","ripple","worldRoll"]) { sound.effect("HSOrbit") }
+        else if !kinds.isDisjoint(with: ["knife","pursuit","splitKnife"]) || (kinds.contains("thread") && !burningKnot) { sound.effect("HSKnife") }
+        else if kinds.contains("shutter") { sound.effect("HSStake") }
+    }
+    func ignite() {
+        guard active, archive.battle?.paused == false, battle?.cards.isEmpty == true, battle?.sunReady == true else { aiming = nil; return }
+        let events = archive.battle?.castSun(at: aiming) ?? []
+        aiming = nil; play(events); _ = commit(archive)
+    }
+    @discardableResult func pause() -> Bool {
+        steering = .zero; aiming = nil; sound.quiet()
+        guard archive.battle != nil else { return true }
+        archive.battle?.setPaused(true); return commit(archive)
+    }
+    func resume() {
+        guard active, error == nil, archive.battle != nil else { return }
+        if let run = archive.battle, run.outcome != "playing" { settle(won: run.outcome == "won"); return }
+        archive.battle?.setPaused(false)
+        if commit(archive) { sound.track(special: stage.isSpecial) }
+    }
+    func sceneActive(_ value: Bool) { active = value; if !value { pause() } }
+    func withdraw() { settle(won: false) }
+    private func settle(won: Bool) {
+        var copy = archive
+        guard copy.settleBattle(won: won) else { return }
+        if commit(copy) { steering = .zero; aiming = nil; sound.quiet(); screen = .report; if won { sound.effect("HSReward") } }
+    }
+    func retryFromReport() {
+        var copy = archive
+        guard screen == .report, copy.prepareRetry(), commit(copy) else { return }
+        sound.quiet(); screen = .briefing; playLine()
+    }
+    func readAfterword() {
+        guard archive.receipt?.won == true else { return }
+        var copy = archive; copy.showingAfterword = true; copy.line = 0
+        if commit(copy) { screen = .afterword; playLine() }
+    }
+    func finishReport() {
+        var copy = archive; copy.receipt = nil; copy.line = 0; copy.showingAfterword = false
+        if commit(copy) { screen = .camp; sound.quiet() }
+    }
+}

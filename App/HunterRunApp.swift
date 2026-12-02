@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @main struct HunterRunApp: App {
+    @UIApplicationDelegateAdaptor(HaesolOrientation.self) private var orientation
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
@@ -85,6 +86,7 @@ struct RootView: View {
         .onChange(of: model.showAssociation) { _, _ in model.refreshLobbyMusic() }
         .onChange(of: model.showRun) { _, _ in model.refreshLobbyMusic(); model.refreshActivityDisplay() }
         .onChange(of: model.showDefense) { _, _ in model.refreshLobbyMusic(); model.refreshActivityDisplay() }
+        .onChange(of: model.showHaesol) { _, _ in model.refreshLobbyMusic() }
         .onChange(of: model.engine?.session.phase) { _, _ in model.refreshActivityDisplay() }
         .fullScreenCover(isPresented: $model.showWelcome, onDismiss: {
             if model.startStoryAfterWelcome { model.startStoryAfterWelcome = false; model.showStories = true }
@@ -98,6 +100,10 @@ struct RootView: View {
         .fullScreenCover(isPresented: $model.showOperator) { NavigationStack { OperatorConversationView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { model.showOperator = false }.buttonStyle(GameControlStyle()) } } } }
         .fullScreenCover(isPresented: $model.showReturnBriefing) { ReturnBriefingView() }
         .fullScreenCover(isPresented: $model.showRun) { ActiveRunView().environmentObject(model) }
+        .fullScreenCover(isPresented: $model.showHaesol, onDismiss: {
+            HaesolOrientation.setLandscape(false)
+            model.refreshLobbyMusic()
+        }) { HaesolSideView().environmentObject(model) }
         .fullScreenCover(isPresented: $model.showDefense) { DefenseSessionView(runtime: model.defenseRuntime).environmentObject(model) }
         .fullScreenCover(item: $model.growthCelebration) { GrowthCelebrationView(celebration: $0).environmentObject(model) }
         .alert("안내", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
@@ -132,7 +138,7 @@ struct HomeView: View {
     private var lifeVisible: Bool {
         model.selectedTab == 0 && !model.showStories && !model.showOperator && !model.showSettings
         && !model.showAssociation && !model.showRun && !model.showDefense && !model.showWelcome && !model.showReturnBriefing
-        && lifeScenePhase == .active && !transitionCovered && model.notice == nil && model.growthCelebration == nil
+        && !model.showHaesol && lifeScenePhase == .active && !transitionCovered && model.notice == nil && model.growthCelebration == nil
     }
     private func configureLife() { life.configure(available: lifeVisible, motionEnabled: lifeMotionEnabled, reducedMotion: lifeReduceMotion) }
     private var homeGreeting: String {

@@ -8,26 +8,43 @@ struct HunterTabBar: View {
     private let icons = ["house", "person.crop.circle", "figure.run", "building.2", "book"]
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<5) { index in
+            ForEach(labels.indices, id: \.self) { index in
                 Button { onSelect(index) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: icons[index]).font(.system(size: index == 2 ? 27 : 21, weight: .semibold))
-                        Text(labels[index]).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity).frame(height: index == 2 ? 64 : 54)
-                    .foregroundStyle(index == 2 ? Theme.ink : model.selectedTab == index ? Theme.teal : Theme.muted)
-                    .background {
-                        if index == 2 { RoundedRectangle(cornerRadius: 21).fill(Theme.teal.gradient).shadow(color: Theme.teal.opacity(0.2), radius: 8, y: 3) }
-                        else if model.selectedTab == index { RoundedRectangle(cornerRadius: 18).fill(.white.opacity(0.07)) }
-                    }
-                    .offset(y: index == 2 ? -4 : 0)
-                }.buttonStyle(.plain).disabled(isTransitioning)
+                    item(labels[index], icon: icons[index], activity: index == 2, selected: model.selectedTab == index)
+                }
                     .accessibilityLabel(labels[index]).accessibilityIdentifier("nav.\(index)")
                     .accessibilityAddTraits((model.selectedTab == index) ? .isSelected : [])
             }
+            Button {
+                model.interfaceFeedback()
+                var entry = Transaction()
+                entry.disablesAnimations = true
+                withTransaction(entry) { model.showHaesol = true }
+            } label: {
+                item("외전", icon: "sunrise.fill")
+            }
+            .disabled(model.growthLocked)
+            .accessibilityLabel("외전").accessibilityHint("해솔 키우기를 엽니다")
+            .accessibilityIdentifier("nav.5")
         }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+            .buttonStyle(.plain).disabled(isTransitioning)
             .background(Theme.ink.opacity(0.98))
             .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+    }
+
+    private func item(_ title: String, icon: String, activity: Bool = false, selected: Bool = false) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: activity ? 27 : 21, weight: .semibold))
+            Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity).frame(height: activity ? 64 : 54)
+        .foregroundStyle(activity ? Theme.ink : selected ? Theme.teal : Theme.muted)
+        .background {
+            if activity { RoundedRectangle(cornerRadius: 21).fill(Theme.teal.gradient).shadow(color: Theme.teal.opacity(0.2), radius: 8, y: 3) }
+            else if selected { RoundedRectangle(cornerRadius: 18).fill(.white.opacity(0.07)) }
+        }
+        .contentShape(Rectangle())
+        .offset(y: activity ? -4 : 0)
     }
 }
 
