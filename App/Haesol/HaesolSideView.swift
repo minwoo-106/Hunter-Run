@@ -312,9 +312,11 @@ struct HaesolStoryPage: View {
                         }
                         Spacer()
                         if let back {
-                            Button(returnsToReport ? "귀환 기록으로" : replay ? "수첩으로" : "캠프로", action: back)
-                                .font(.subheadline.bold()).frame(minHeight: 44)
-                                .accessibilityIdentifier("haesol.briefBack")
+                            Button(action: back) {
+                                Text(returnsToReport ? "귀환 기록으로" : replay ? "수첩으로" : "캠프로")
+                                    .font(.subheadline.bold()).frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }.accessibilityIdentifier("haesol.briefBack")
                         }
                     }.padding(.horizontal, 16).frame(minHeight: 44).background(.black.opacity(0.72))
                     if let sceneArt = staging.sceneArt {
@@ -323,13 +325,13 @@ struct HaesolStoryPage: View {
                                 Image(decorative: sceneArt).resizable().scaledToFill()
                                     .frame(width: scene.size.width, height: scene.size.height)
                                     .blur(radius: 16).brightness(-0.30).clipped()
-                                Image(decorative: sceneArt).resizable().scaledToFit()
-                                    .frame(width: scene.size.width, height: scene.size.height)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                                Image(sceneArt).resizable().scaledToFit()
+                                    .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
+                                    .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
                             }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityAddTraits(.isImage)
-                            .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
-                            .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
+                            .frame(width: scene.size.width, height: scene.size.height)
+                            .contentShape(Rectangle()).clipped()
                         }
                     } else {
                         HStack(spacing: 0) {
