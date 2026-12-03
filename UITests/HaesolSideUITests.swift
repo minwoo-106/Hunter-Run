@@ -1,8 +1,8 @@
 import XCTest
 
 final class HaesolSideUITests: XCTestCase {
-    @MainActor private func capture(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
+    @MainActor private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
@@ -50,7 +50,7 @@ final class HaesolSideUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(art.frame.minY + 1, back.frame.maxY)
         XCTAssertLessThanOrEqual(art.frame.maxY, app.staticTexts["haesol.prologue.line"].frame.minY + 1)
         XCTAssertGreaterThanOrEqual(art.frame.maxX, next.frame.maxX - 1)
-        capture(app, "프롤로그")
+        capture("프롤로그")
         next.tap()
         let line = app.staticTexts["haesol.prologue.line"].label
         app.terminate()
@@ -105,7 +105,7 @@ final class HaesolSideUITests: XCTestCase {
         let speaker = app.staticTexts["haesol.speaker"]
         XCTAssertTrue(speaker.waitForExistence(timeout: 4))
         XCTAssertFalse(speaker.label.isEmpty)
-        capture(app, "작전 브리핑")
+        capture("작전 브리핑")
         app.buttons["haesol.next"].tap()
         let expectedSpeaker = speaker.label
         XCTAssertFalse(expectedSpeaker.isEmpty)
@@ -121,7 +121,7 @@ final class HaesolSideUITests: XCTestCase {
         app.buttons["haesol.tab.수첩"].tap()
         app.buttons["기술"].tap()
         XCTAssertTrue(app.staticTexts["haesol.journal.skills"].exists)
-        capture(app, "수첩")
+        capture("수첩")
         app.buttons["동료"].tap()
         XCTAssertFalse(app.buttons["haesol.journal.bond.3"].exists)
         XCTAssertFalse(app.staticTexts["앞치마 주머니"].exists)
@@ -141,7 +141,7 @@ final class HaesolSideUITests: XCTestCase {
         deploy(app)
         withdraw(app)
         XCTAssertEqual(app.images["haesol.report.art"].label, "22세 해솔 · 작전 미완료")
-        capture(app, "철수 정산")
+        capture("철수 정산")
         XCTAssertLessThanOrEqual(app.images["haesol.report.art"].frame.maxX,
                                  app.buttons["haesol.retry"].frame.minX + 1)
         XCTAssertTrue(app.descendants(matching: .any)["haesol.receipt.coins"].firstMatch.exists)
@@ -152,7 +152,7 @@ final class HaesolSideUITests: XCTestCase {
         withdraw(app)
         app.buttons["haesol.report.training"].tap()
         XCTAssertTrue(app.staticTexts["haesol.training"].waitForExistence(timeout: 4))
-        capture(app, "훈련소")
+        capture("훈련소")
         app.buttons["haesol.tab.작전"].tap()
         XCTAssertTrue(brief.isHittable)
     }
@@ -167,7 +167,7 @@ final class HaesolSideUITests: XCTestCase {
         XCTAssertEqual(rows["haesol.receipt.coins"].firstMatch.value as? String,
                        rows["haesol.receipt.base"].firstMatch.value as? String)
         XCTAssertFalse(app.buttons["haesol.retry"].exists)
-        capture(app, "승리 정산")
+        capture("승리 정산")
         afterword.tap()
         let next = app.buttons["haesol.next"]
         let finish = app.buttons["haesol.ending.finish"]
@@ -184,7 +184,7 @@ final class HaesolSideUITests: XCTestCase {
         }
         XCTAssertTrue(reachedIllustration)
         XCTAssertTrue(finish.waitForExistence(timeout: 4))
-        capture(app, "엔딩")
+        capture("엔딩")
         app.terminate()
         app.launch()
         openSideStory(app)
@@ -206,7 +206,7 @@ final class HaesolSideUITests: XCTestCase {
             app.buttons["haesol.next"].tap()
         }
         XCTAssertTrue(illustration.exists)
-        capture(app, "마지막 삽화")
+        capture("마지막 삽화")
         XCTAssertTrue(page.label.contains("한꺼번에 빨려 들어갔다"))
         app.buttons["haesol.briefBack"].tap()
         XCTAssertTrue(journal.waitForExistence(timeout: 3))
@@ -216,7 +216,7 @@ final class HaesolSideUITests: XCTestCase {
         firstBond.tap()
         XCTAssertTrue(app.staticTexts["앞치마 주머니"].waitForExistence(timeout: 3))
         XCTAssertTrue(page.label.contains("앞치마 끈"))
-        capture(app, "인연 대화")
+        capture("인연 대화")
         app.buttons["haesol.next"].tap()
         XCTAssertEqual(app.staticTexts["haesol.speaker"].label, "도겸 · 전사")
         app.buttons["haesol.briefBack"].tap()
@@ -227,7 +227,7 @@ final class HaesolSideUITests: XCTestCase {
         firstDay.tap()
         let dayArt = app.images["haesol.life.illustration"]
         XCTAssertTrue(dayArt.waitForExistence(timeout: 3))
-        capture(app, "쉬는 날")
+        capture("쉬는 날")
         XCTAssertTrue(page.label.contains("그만 울리라고"))
         XCTAssertFalse(dayArt.frame.intersects(page.frame))
         app.buttons["haesol.next"].tap()
@@ -245,16 +245,16 @@ final class HaesolSideUITests: XCTestCase {
         finishPrologue(app)
         let brief = app.buttons["haesol.brief"]
         XCTAssertTrue(brief.waitForExistence(timeout: 10))
-        capture(app, "첫 캠프")
+        capture("첫 캠프")
         brief.tap()
         deploy(app)
         let pause = app.buttons["haesol.pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
         pause.tap()
         XCTAssertTrue(app.buttons["haesol.saveExit"].waitForExistence(timeout: 3))
-        capture(app, "일시정지")
+        capture("일시정지")
         app.buttons["haesol.saveExit"].tap()
         XCTAssertTrue(app.buttons["activity.haesol.enter"].waitForExistence(timeout: 5))
         app.terminate(); app.launch()
@@ -271,13 +271,13 @@ final class HaesolSideUITests: XCTestCase {
         app.buttons["소리와 진동"].tap()
         let done = app.buttons["완료"]
         XCTAssertTrue(done.waitForExistence(timeout: 4))
-        capture(app, "소리와 진동")
+        capture("소리와 진동")
         done.tap()
         resume.tap()
         let card = app.buttons["haesol.card.draw"]
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         XCTAssertTrue(card.isHittable)
-        capture(app, "전투 성장 카드")
+        capture("전투 성장 카드")
         card.tap()
         XCTAssertFalse(card.exists)
     }

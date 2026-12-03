@@ -129,13 +129,14 @@ struct HaesolCampusPage: View {
 
     var body: some View {
         GeometryReader { geo in
+            let panelHeight = min(geo.size.height * 0.55, max(typeSize.isAccessibilitySize ? 146 : 100, geo.size.height * 0.29))
             VStack(spacing: 0) {
                 HStack {
                     Text("프롤로그 · " + HaesolPrologue.title).font(.subheadline.bold())
                     Spacer()
                     Button(replay ? "수첩으로" : "본편으로", action: back)
                         .font(.subheadline.bold()).frame(minHeight: 44).accessibilityIdentifier("haesol.prologue.back")
-                }.padding(.horizontal, 16).background(Color.black)
+                }.padding(.horizontal, 16).frame(height: 44).background(Color.black)
                 GeometryReader { stage in
                     Image("HSFirstCampus").resizable().scaledToFill()
                         .frame(width: stage.size.width, height: stage.size.height, alignment: .top)
@@ -158,10 +159,39 @@ struct HaesolCampusPage: View {
                             .accessibilityIdentifier("haesol.prologue.next")
                     }
                 }.padding(.horizontal, 18).padding(.vertical, 8)
-                    .frame(height: min(geo.size.height * 0.55, max(typeSize.isAccessibilitySize ? 146 : 100, geo.size.height * 0.29)))
-                    .background(Color(red: 0.045, green: 0.052, blue: 0.07))
+                    .frame(height: panelHeight)
+                    .background {
+                        HaesolDialogueBackdrop(art: "HSFirstCampus", artHeight: geo.size.height - 44 - panelHeight)
+                            .ignoresSafeArea(.container, edges: .horizontal)
+                    }
             }.frame(width: geo.size.width, height: geo.size.height)
         }.background(Color.black)
+    }
+}
+
+private struct HaesolDialogueBackdrop: View {
+    var art: String?
+    var artHeight: CGFloat
+    var fitsIllustration = false
+
+    var body: some View {
+        GeometryReader { panel in
+            ZStack {
+                if let art {
+                    Image(decorative: art).resizable()
+                        .aspectRatio(contentMode: fitsIllustration ? .fit : .fill)
+                        .frame(width: panel.size.width, height: max(1, artHeight), alignment: fitsIllustration ? .center : .top)
+                        .clipped().scaleEffect(x: 1, y: -1)
+                        .frame(width: panel.size.width, height: panel.size.height, alignment: .top)
+                        .blur(radius: 9, opaque: false)
+                }
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.44), location: 0),
+                    .init(color: .black.opacity(0.80), location: 0.18),
+                    .init(color: Color(red: 0.043, green: 0.052, blue: 0.07).opacity(0.98), location: 0.72)
+                ], startPoint: .top, endPoint: .bottom)
+            }.frame(width: panel.size.width, height: panel.size.height).clipped()
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -289,15 +319,17 @@ struct HaesolStoryPage: View {
                     }.padding(.horizontal, 16).frame(minHeight: 44).background(.black.opacity(0.72))
                     if let sceneArt = staging.sceneArt {
                         GeometryReader { scene in
-                            Image(sceneArt).resizable().scaledToFit()
-                                .frame(width: scene.size.width, height: scene.size.height)
-                                .background {
-                                    Image(sceneArt).resizable().scaledToFill()
-                                        .frame(width: scene.size.width, height: scene.size.height)
-                                        .blur(radius: 16).brightness(-0.30).clipped().accessibilityHidden(true)
-                                }
-                                .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
-                                .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
+                            ZStack {
+                                Image(decorative: sceneArt).resizable().scaledToFill()
+                                    .frame(width: scene.size.width, height: scene.size.height)
+                                    .blur(radius: 16).brightness(-0.30).clipped()
+                                Image(decorative: sceneArt).resizable().scaledToFit()
+                                    .frame(width: scene.size.width, height: scene.size.height)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isImage)
+                            .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
+                            .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
                         }
                     } else {
                         HStack(spacing: 0) {
@@ -335,8 +367,10 @@ struct HaesolStoryPage: View {
                             }
                         }.fixedSize(horizontal: true, vertical: false)
                     }.padding(.horizontal, 20).padding(.vertical, 10).frame(height: boxHeight)
-                     .background(Color(red: 0.043, green: 0.052, blue: 0.07).opacity(0.97))
-                     .overlay(alignment: .top) { Rectangle().fill(Color.orange.opacity(0.54)).frame(height: 1) }
+                     .background {
+                         HaesolDialogueBackdrop(art: staging.sceneArt, artHeight: g.size.height - 44 - boxHeight,
+                                                fitsIllustration: true)
+                     }
                 }
             }.frame(width: g.size.width, height: g.size.height).clipped()
              .task(id: leap) {
