@@ -84,12 +84,15 @@ final class HaesolDebutTests: XCTestCase {
         }
     }
 
-    func testTeamAgeAndResultChooseSixIllustrations() {
+    func testAgeAndResultChooseVictoryRetreatOrDefeatIllustration() {
         let all = HaesolCampaign.stages
         let art = Set(all.flatMap { [$0.returnIllustration(won: true), $0.returnIllustration(won: false)] })
         XCTAssertEqual(art, Set([22, 25, 28].flatMap { ["HSReturn\($0)Win", "HSReturn\($0)Loss"] }))
         for stage in all {
             XCTAssertEqual(stage.returnIllustration(won: false), "HSReturn\(stage.age)Loss")
+            XCTAssertEqual(stage.returnIllustration(won: false, defeated: false), "HSReturn\(stage.age)Loss")
+            XCTAssertEqual(stage.returnIllustration(won: false, defeated: true), "HSReturn\(stage.age)Defeat")
+            XCTAssertEqual(stage.returnIllustration(won: true, defeated: false), "HSReturn\(stage.age)Win")
         }
         XCTAssertEqual(Set(HaesolBattle.skillIDs.filter { HaesolCampaign.skillUnlockHint($0) == nil }),
                        Set(HaesolProfile().skills))

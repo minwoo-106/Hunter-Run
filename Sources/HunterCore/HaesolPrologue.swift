@@ -13,5 +13,8 @@ enum HaesolPrologue {
 }
 
 extension HaesolStage {
-    func returnIllustration(won: Bool) -> String { "HSReturn\(age)" + (won ? "Win" : "Loss") }
+    func returnIllustration(won: Bool, defeated: Bool? = nil) -> String {
+        if won { return "HSReturn\(age)Win" }
+        return "HSReturn\(age)" + (defeated == true ? "Defeat" : "Loss")
+    }
 }

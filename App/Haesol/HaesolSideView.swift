@@ -442,7 +442,7 @@ private struct HaesolReportView: View {
             GeometryReader { g in
                 HStack(spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
-                        Image(runtime.stage.returnIllustration(won: data.won)).resizable().scaledToFill()
+                        Image(runtime.stage.returnIllustration(won: data.won, defeated: data.defeated)).resizable().scaledToFill()
                             .frame(width: g.size.width * 0.55, height: g.size.height, alignment: .top)
                             .clipped().contentShape(Rectangle())
                             .accessibilityLabel("\(runtime.stage.age)세 해솔 · \(data.won ? "승리" : "작전 미완료")")
