@@ -66,6 +66,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
                     var state = try JSONSerialization.jsonObject(with: JSONEncoder().encode(run)) as? [String: Any] ?? [:]
                     state["xp"] = run.nextXP
                     archive.prologuePage = nil
+                    archive.runID = UUID()
                     archive.battle = try JSONDecoder().decode(HaesolBattle.self, from: JSONSerialization.data(withJSONObject: state))
                     try disk.store(archive)
                 }
