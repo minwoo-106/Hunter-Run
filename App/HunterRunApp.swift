@@ -51,6 +51,7 @@ struct RootView: View {
                 HunterTabBar(onSelect: selectTab, isTransitioning: tabTransition != nil)
             }
             .allowsHitTesting(tabTransition == nil)
+            .accessibilityHidden(tabTransition != nil)
             if let tabTransition {
                 TabTransitionView(transition: tabTransition).ignoresSafeArea()
             }
