@@ -95,7 +95,7 @@ import SwiftUI
 
     private var portraitPanel: some View {
         let age = HaesolCampaign.stages[frontier - 1].age
-        let portrait = HaesolStoryArt.portrait(age: age)
+        let portrait = "HSCampProfile\(age)"
         return ZStack(alignment: .bottomLeading) {
             GeometryReader { geo in
                 Image(portrait).resizable().scaledToFill()
