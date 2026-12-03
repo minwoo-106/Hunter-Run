@@ -122,26 +122,29 @@ import SwiftUI
     private var pausePanel: some View {
         ZStack {
             Color.black.opacity(0.82)
-            VStack(spacing: 12) {
-                Text("일시정지").font(.system(.title, design: .serif).bold())
-                if let b = runtime.battle {
-                    Text("\(runtime.stage.title) · 경과 \(Int(b.elapsed)/60)분 \(Int(b.elapsed)%60)초 · 회수한 수당 \(b.salvageCollected)")
-                        .font(.subheadline.monospacedDigit())
-                    Text(b.skills.keys.sorted().map { HaesolBattle.skillName(b.awakenings[$0] ?? $0, hasFlame: b.hasFlame) }.joined(separator: "  ·  ")).font(.caption).foregroundStyle(gold)
-                    Text("기술 피해 보너스 +\(b.strikeBonus, specifier: "%.1f") · 최대 체력 \(Int(b.maxHP))")
-                        .font(.caption.monospacedDigit())
-                    if !b.passives.isEmpty {
-                        Text(b.passives.keys.sorted().map { HaesolBattle.passiveName($0) + " " + String(b.passives[$0] ?? 0) + "단계" }.joined(separator: " · "))
-                            .font(.caption)
+            ScrollView {
+                VStack(spacing: 12) {
+                    Text("일시정지").font(.system(.title, design: .serif).bold())
+                    if let b = runtime.battle {
+                        Text("\(runtime.stage.title) · 경과 \(Int(b.elapsed)/60)분 \(Int(b.elapsed)%60)초 · 회수한 수당 \(b.salvageCollected)")
+                            .font(.subheadline.monospacedDigit())
+                        Text(b.skills.keys.sorted().map { HaesolBattle.skillName(b.awakenings[$0] ?? $0, hasFlame: b.hasFlame) }.joined(separator: "  ·  ")).font(.caption).foregroundStyle(gold)
+                        Text("기술 피해 보너스 +\(b.strikeBonus, specifier: "%.1f") · 최대 체력 \(Int(b.maxHP))")
+                            .font(.caption.monospacedDigit())
+                        if !b.passives.isEmpty {
+                            Text(b.passives.keys.sorted().map { HaesolBattle.passiveName($0) + " " + String(b.passives[$0] ?? 0) + "단계" }.joined(separator: " · "))
+                                .font(.caption)
+                        }
                     }
-                }
-                Button("계속 싸우기") { runtime.resume() }.buttonStyle(.borderedProminent).tint(.orange).accessibilityIdentifier("haesol.resume")
-                HStack {
-                    Button("소리와 진동", action: settings)
-                    Button("저장하고 본편으로", action: exit).accessibilityIdentifier("haesol.saveExit")
-                    Button("이번 출격 종료") { retreat = true }.accessibilityIdentifier("haesol.retreat")
-                }.buttonStyle(.bordered)
-            }.padding(16)
+                    Button("계속 싸우기") { runtime.resume() }.buttonStyle(.borderedProminent).tint(.orange).accessibilityIdentifier("haesol.resume")
+                    HStack {
+                        Button("소리와 진동", action: settings)
+                        Button("저장하고 본편으로", action: exit).accessibilityIdentifier("haesol.saveExit")
+                        Button("이번 출격 종료") { retreat = true }.accessibilityIdentifier("haesol.retreat")
+                    }.buttonStyle(.bordered)
+                }.padding(16).frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
     private func upgrades(_ b: HaesolBattle) -> some View {

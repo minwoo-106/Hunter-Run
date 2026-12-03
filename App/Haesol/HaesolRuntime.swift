@@ -56,9 +56,19 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             archive = try disk.load()
             #if DEBUG && targetEnvironment(simulator)
             if let i = args.firstIndex(of: "--ui-testing-save"), args.indices.contains(i + 1),
-               UUID(uuidString: args[i + 1]) != nil, args.contains("--ui-testing-haesol-report-36"), disk.revision == 0 {
-                archive = try Self.endingTestArchive()
-                try disk.store(archive)
+               UUID(uuidString: args[i + 1]) != nil, disk.revision == 0 {
+                if args.contains("--ui-testing-haesol-report-36") {
+                    archive = try Self.endingTestArchive()
+                    try disk.store(archive)
+                } else if args.contains("--ui-testing-haesol-cards") {
+                    let run = HaesolBattle(stageID: 1, difficulty: 0, availableSkills: ["draw", "orbit", "knife"],
+                                           startingSkill: "draw", training: 0, seed: 39)
+                    var state = try JSONSerialization.jsonObject(with: JSONEncoder().encode(run)) as? [String: Any] ?? [:]
+                    state["xp"] = run.nextXP
+                    archive.prologuePage = nil
+                    archive.battle = try JSONDecoder().decode(HaesolBattle.self, from: JSONSerialization.data(withJSONObject: state))
+                    try disk.store(archive)
+                }
             }
             #endif
             archive.battle?.setPaused(true)

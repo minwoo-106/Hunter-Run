@@ -121,6 +121,7 @@ private struct HaesolEntrance: View {
 }
 
 struct HaesolCampusPage: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let index: Int
     let replay: Bool
     let next: () -> Void
@@ -129,18 +130,19 @@ struct HaesolCampusPage: View {
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                ZStack(alignment: .top) {
-                    Image("HSFirstCampus").resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack {
+                    Text("프롤로그 · " + HaesolPrologue.title).font(.subheadline.bold())
+                    Spacer()
+                    Button(replay ? "수첩으로" : "본편으로", action: back)
+                        .font(.subheadline.bold()).frame(minHeight: 44).accessibilityIdentifier("haesol.prologue.back")
+                }.padding(.horizontal, 16).background(Color.black)
+                GeometryReader { stage in
+                    Image("HSFirstCampus").resizable().scaledToFill()
+                        .frame(width: stage.size.width, height: stage.size.height, alignment: .top)
+                        .clipped().contentShape(Rectangle())
                         .accessibilityLabel("대학교 캠퍼스에 선 스물두 살 해솔")
                         .accessibilityIdentifier("haesol.prologue.art")
-                    HStack {
-                        Text("프롤로그 · " + HaesolPrologue.title).font(.subheadline.bold())
-                        Spacer()
-                        Button(replay ? "수첩으로" : "본편으로", action: back)
-                            .font(.subheadline.bold()).frame(minHeight: 44).accessibilityIdentifier("haesol.prologue.back")
-                    }.padding(.horizontal, 16).background(.black.opacity(0.70))
-                }
+                }.ignoresSafeArea(.container, edges: .horizontal)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("강해솔 · 스물두 살").font(.headline).foregroundStyle(.yellow)
@@ -156,7 +158,7 @@ struct HaesolCampusPage: View {
                             .accessibilityIdentifier("haesol.prologue.next")
                     }
                 }.padding(.horizontal, 18).padding(.vertical, 8)
-                    .frame(height: max(118, geo.size.height * 0.36))
+                    .frame(height: min(geo.size.height * 0.55, max(typeSize.isAccessibilitySize ? 146 : 100, geo.size.height * 0.29)))
                     .background(Color(red: 0.045, green: 0.052, blue: 0.07))
             }.frame(width: geo.size.width, height: geo.size.height)
         }.background(Color.black)
@@ -284,11 +286,16 @@ struct HaesolStoryPage: View {
                                 .font(.subheadline.bold()).frame(minHeight: 44)
                                 .accessibilityIdentifier("haesol.briefBack")
                         }
-                    }.padding(.horizontal, 16).background(.black.opacity(0.72))
+                    }.padding(.horizontal, 16).frame(minHeight: 44).background(.black.opacity(0.72))
                     if let sceneArt = staging.sceneArt {
                         GeometryReader { scene in
                             Image(sceneArt).resizable().scaledToFit()
                                 .frame(width: scene.size.width, height: scene.size.height)
+                                .background {
+                                    Image(sceneArt).resizable().scaledToFill()
+                                        .frame(width: scene.size.width, height: scene.size.height)
+                                        .blur(radius: 16).brightness(-0.30).clipped().accessibilityHidden(true)
+                                }
                                 .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
                                 .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
                         }
@@ -397,12 +404,13 @@ private struct HaesolReportView: View {
     var body: some View {
         if let data = runtime.archive.receipt {
             GeometryReader { g in
-                ZStack {
-                    Image(runtime.stage.returnIllustration(won: data.won)).resizable().scaledToFill()
-                        .frame(width: g.size.width, height: g.size.height).clipped()
-                        .accessibilityLabel("\(runtime.stage.age)세 해솔 · \(data.won ? "승리" : "작전 미완료")")
-                        .accessibilityIdentifier("haesol.report.art")
-                    HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    ZStack(alignment: .bottomLeading) {
+                        Image(runtime.stage.returnIllustration(won: data.won)).resizable().scaledToFill()
+                            .frame(width: g.size.width * 0.55, height: g.size.height, alignment: .top)
+                            .clipped().contentShape(Rectangle())
+                            .accessibilityLabel("\(runtime.stage.age)세 해솔 · \(data.won ? "승리" : "작전 미완료")")
+                            .accessibilityIdentifier("haesol.report.art")
                         VStack(alignment: .leading, spacing: 0) {
                             Spacer()
                             VStack(alignment: .leading, spacing: 6) {
@@ -420,38 +428,38 @@ private struct HaesolReportView: View {
                             .background(LinearGradient(stops: [.init(color: .clear, location: 0.4),
                                                                .init(color: .black.opacity(0.82), location: 0.94)],
                                                        startPoint: .top, endPoint: .bottom))
-                        VStack(alignment: .leading, spacing: 6) {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("귀환 정산").font(.subheadline.bold()).foregroundStyle(.secondary)
-                                    Text(data.previousLevel < runtime.profile.level ? "해솔 Lv.\(data.previousLevel) → \(runtime.profile.level)" : "해솔 Lv.\(runtime.profile.level)")
-                                        .font(.system(.title2, design: .serif).bold())
-                                    row("경험치", "+\(data.xp)")
-                                    row("작전 수당", "+\(data.coins - data.fieldCoins)")
-                                        .accessibilityIdentifier("haesol.receipt.base")
-                                    row("현장 회수", "+\(data.fieldCoins)")
-                                        .accessibilityIdentifier("haesol.receipt.field")
-                                    Divider()
-                                    row("받은 수당", "+\(data.coins)")
-                                        .foregroundStyle(.yellow).accessibilityIdentifier("haesol.receipt.coins")
-                                    Text("보유 수당 \(runtime.profile.coins)").font(.caption).foregroundStyle(.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if data.won {
-                                Button("귀환 후일담 읽기") { runtime.readAfterword() }
-                                    .buttonStyle(.borderedProminent).tint(.orange)
-                                    .accessibilityIdentifier("haesol.afterword")
-                            }
-                            if !data.won || !data.first {
-                                ViewThatFits(in: .horizontal) {
-                                    HStack { reportActions }
-                                    ScrollView(.horizontal) { HStack { reportActions } }
-                                }
-                            }
-                        }.controlSize(.large).padding(.horizontal, 16).padding(.vertical, 10)
-                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                         .background(Color(red: 0.036, green: 0.047, blue: 0.061).opacity(0.94))
                     }
+                    VStack(alignment: .leading, spacing: 6) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("귀환 정산").font(.subheadline.bold()).foregroundStyle(.secondary)
+                                Text(data.previousLevel < runtime.profile.level ? "해솔 Lv.\(data.previousLevel) → \(runtime.profile.level)" : "해솔 Lv.\(runtime.profile.level)")
+                                    .font(.system(.title2, design: .serif).bold())
+                                row("경험치", "+\(data.xp)")
+                                row("작전 수당", "+\(data.coins - data.fieldCoins)")
+                                    .accessibilityIdentifier("haesol.receipt.base")
+                                row("현장 회수", "+\(data.fieldCoins)")
+                                    .accessibilityIdentifier("haesol.receipt.field")
+                                Divider()
+                                row("받은 수당", "+\(data.coins)")
+                                    .foregroundStyle(.yellow).accessibilityIdentifier("haesol.receipt.coins")
+                                Text("보유 수당 \(runtime.profile.coins)").font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if data.won {
+                            Button("귀환 후일담 읽기") { runtime.readAfterword() }
+                                .buttonStyle(.borderedProminent).tint(.orange)
+                                .accessibilityIdentifier("haesol.afterword")
+                        }
+                        if !data.won || !data.first {
+                            ViewThatFits(in: .horizontal) {
+                                HStack { reportActions }
+                                ScrollView(.horizontal) { HStack { reportActions } }
+                            }
+                        }
+                    }.controlSize(.large).padding(.horizontal, 16).padding(.vertical, 10)
+                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                     .background(Color(red: 0.036, green: 0.047, blue: 0.061).opacity(0.94))
                 }
             }
         }
