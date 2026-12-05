@@ -48,7 +48,7 @@ final class HaesolSideUITests: XCTestCase {
         XCTAssertTrue(art.exists)
         XCTAssertTrue(back.isHittable && next.isHittable)
         XCTAssertGreaterThanOrEqual(art.frame.minY + 1, back.frame.maxY)
-        XCTAssertLessThanOrEqual(art.frame.maxY, app.staticTexts["haesol.prologue.line"].frame.minY + 1)
+        XCTAssertTrue(art.frame.intersects(app.staticTexts["haesol.prologue.line"].frame))
         XCTAssertGreaterThanOrEqual(art.frame.maxX, next.frame.maxX - 1)
         capture("프롤로그")
         next.tap()
@@ -179,7 +179,7 @@ final class HaesolSideUITests: XCTestCase {
             let line = app.staticTexts["haesol.line"]
             if line.label.contains("한꺼번에 빨려 들어갔다") { reachedIllustration = true }
             XCTAssertEqual(illustration.exists, reachedIllustration)
-            if reachedIllustration { XCTAssertFalse(illustration.frame.intersects(line.frame)) }
+            if reachedIllustration { XCTAssertTrue(illustration.frame.intersects(line.frame)) }
             next.tap()
         }
         XCTAssertTrue(reachedIllustration)
@@ -229,7 +229,7 @@ final class HaesolSideUITests: XCTestCase {
         XCTAssertTrue(dayArt.waitForExistence(timeout: 3))
         capture("쉬는 날")
         XCTAssertTrue(page.label.contains("그만 울리라고"))
-        XCTAssertFalse(dayArt.frame.intersects(page.frame))
+        XCTAssertTrue(dayArt.frame.intersects(page.frame))
         app.buttons["haesol.next"].tap()
         XCTAssertTrue(page.label.contains("일곱 번째 알람"))
         app.buttons["haesol.briefBack"].tap()
@@ -246,10 +246,23 @@ final class HaesolSideUITests: XCTestCase {
         let brief = app.buttons["haesol.brief"]
         XCTAssertTrue(brief.waitForExistence(timeout: 10))
         capture("첫 캠프")
+        app.buttons["haesol.profile.open"].tap()
+        let closeProfile = app.buttons["haesol.profile.close"]
+        XCTAssertTrue(closeProfile.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["최대 체력"].exists)
+        capture("출격 전 능력치")
+        closeProfile.tap()
+        XCTAssertTrue(brief.isHittable)
         brief.tap()
         deploy(app)
         let pause = app.buttons["haesol.pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        let zone = app.descendants(matching: .any)["haesol.joystick"].firstMatch
+        XCTAssertTrue(zone.exists)
+        XCTAssertGreaterThan(zone.frame.width, 200)
+        XCTAssertGreaterThan(zone.frame.height, 150)
+        let start = zone.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.62))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 42, dy: -18)))
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
         pause.tap()

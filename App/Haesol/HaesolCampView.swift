@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor struct HaesolCampView: View {
     @ObservedObject var runtime: HaesolRuntime
     let exit: () -> Void
+    let settings: () -> Void
     @State private var tab: CampTab = .operations
     @State private var stageID = 1
     @State private var difficulty = 0
@@ -10,6 +11,7 @@ import SwiftUI
     @State private var readingID: Int?
     @State private var reading: Reading?
     @State private var prologueReplay: Int?
+    @State private var showingProfile = false
     private struct Reading {
         let stage: HaesolStage
         let after: Bool
@@ -25,9 +27,10 @@ import SwiftUI
     private var selected: HaesolStage { HaesolCampaign.stages[stageID - 1] }
     private var frontier: Int { HaesolCampaign.stages.first { !profile.cleared.contains($0.id) }?.id ?? 36 }
 
-    init(runtime: HaesolRuntime, showTraining: Bool = false, exit: @escaping () -> Void) {
+    init(runtime: HaesolRuntime, showTraining: Bool = false, exit: @escaping () -> Void, settings: @escaping () -> Void) {
         _tab = State(initialValue: showTraining ? .training : .operations)
         self.runtime = runtime
+        self.settings = settings
         self.exit = exit
     }
 
@@ -44,6 +47,9 @@ import SwiftUI
                     }.accessibilityLabel("헌터런 본편으로").accessibilityIdentifier("haesol.home")
                     Text("해솔 키우기").font(.system(.headline, design: .serif))
                     Spacer(minLength: 2)
+                    Button(action: settings) {
+                        Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
+                    }.accessibilityLabel("소리와 진동").accessibilityIdentifier("haesol.camp.sound")
                     Text("Lv.\(profile.level)").font(.headline.monospacedDigit())
                     Label("수당 \(profile.coins)", systemImage: "circle.hexagongrid.fill")
                         .font(.subheadline.monospacedDigit()).foregroundStyle(gold)
@@ -51,7 +57,13 @@ import SwiftUI
                 .padding(.trailing, 12)
                 Divider()
                 HStack(spacing: 12) {
-                    portraitPanel
+                    Button { showingProfile = true } label: {
+                        portraitPanel.overlay(alignment: .topTrailing) {
+                            Image(systemName: "info.circle.fill").symbolRenderingMode(.hierarchical)
+                                .font(.title3).padding(8).shadow(radius: 3)
+                        }
+                    }.buttonStyle(.plain).accessibilityLabel("강해솔 능력치 보기")
+                        .accessibilityIdentifier("haesol.profile.open")
                         .frame(width: min(220, max(136, geo.size.width * 0.255)))
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 4) {
@@ -78,6 +90,8 @@ import SwiftUI
                 HaesolCampusPage(index: index, replay: true, next: {
                     prologueReplay = index + 1 < HaesolPrologue.pages.count ? index + 1 : nil
                 }, back: { prologueReplay = nil })
+                    .onAppear { runtime.storyPage(nil) }
+                    .onDisappear { runtime.endStoryOverlay() }
             } else if let page = reading {
                 HaesolStoryPage(stage: page.stage, after: page.after, index: page.index, replay: true, vignette: page.vignette, dayOff: page.dayOff,
                                 next: {
@@ -85,12 +99,47 @@ import SwiftUI
                                     else { reading = nil }
                                 }, back: { reading = nil }, skip: nil)
                     .task(id: page.index) {
-                        if page.lines.indices.contains(page.index) { runtime.sound.speak(page.lines[page.index]) }
+                        if page.lines.indices.contains(page.index) {
+                            let staging = page.vignette?.staging(at: page.index)
+                                ?? (page.dayOff == nil ? page.stage.staging(after: page.after, at: page.index) : nil)
+                            runtime.storyPage(page.lines[page.index], staging: staging,
+                                              tense: page.dayOff == nil && page.vignette == nil && page.stage.isSpecial && !page.after)
+                        }
                     }
-                    .onDisappear { runtime.sound.quiet() }
+                    .onDisappear { runtime.endStoryOverlay() }
             }
         }
         .onAppear { stageID = frontier }
+        .sheet(isPresented: $showingProfile) {
+            NavigationStack {
+                List {
+                    Section("출격 시 능력치") {
+                        LabeledContent("최대 체력") {
+                            Text(HaesolBattle.startingHealth(training: profile.powerRank), format: .number)
+                        }
+                        LabeledContent("기술 피해 보너스") {
+                            Text("+\(HaesolBattle.startingStrikeBonus(training: profile.powerRank), format: .number)")
+                        }
+                        LabeledContent("검날 정비", value: "\(profile.powerRank) / 3")
+                        LabeledContent("검집 개조", value: "\(profile.speedRank) / 3")
+                    }
+                    Section("성장 기록") {
+                        LabeledContent("레벨", value: "\(profile.level)")
+                        LabeledContent("누적 경험치", value: "\(profile.experience)")
+                        LabeledContent("완료한 작전", value: "\(profile.cleared.count) / 36")
+                        LabeledContent("해오름", value: profile.hasSunrise ? "습득" : "미습득")
+                    }
+                    Section("배운 기술") {
+                        ForEach(profile.skills, id: \.self) { skill in
+                            Text(HaesolBattle.skillName(skill, hasFlame: hasFlame))
+                        }
+                    }
+                }.navigationTitle("강해솔 · 능력치").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        Button("닫기") { showingProfile = false }.accessibilityIdentifier("haesol.profile.close")
+                    }
+            }.presentationCompactAdaptation(.fullScreenCover)
+        }
     }
 
     private var portraitPanel: some View {

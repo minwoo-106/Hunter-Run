@@ -7,6 +7,8 @@ import SwiftUI
     let exit: () -> Void
     @State private var retreat = false
     @State private var stick = CGSize.zero
+    @State private var stickOrigin: CGPoint?
+    @GestureState private var dragging = false
     @State private var targeting = false
     private let gold = Color(red: 1, green: 0.76, blue: 0.36)
 
@@ -16,14 +18,17 @@ import SwiftUI
                 ZStack {
                     HaesolArena(runtime: runtime, reduceMotion: reduced).allowsHitTesting(false)
                     if !battle.paused && battle.cards.isEmpty {
+                        joystick
+                            .frame(width: g.size.width * 0.5, height: g.size.height * 0.67)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         VStack {
                             status(battle)
                             Spacer()
                             HStack(alignment: .bottom) {
-                                joystick
                                 if battle.elapsed < 12 {
-                                    Text(battle.elapsed < 6 ? "왼쪽 조이스틱을 끌어 이동하세요" : "푸른 결정은 경험치, 금화는 훈련 수당이에요")
+                                    Text(battle.elapsed < 6 ? "왼쪽 아래 어디든 눌러 끌면 이동해요" : "푸른 결정은 경험치, 금화는 훈련 수당이에요")
                                         .font(.caption.bold()).padding(8).background(.black.opacity(0.72), in: Capsule())
+                                        .frame(maxWidth: .infinity, alignment: .center).allowsHitTesting(false)
                                 }
                                 Spacer()
                                 if battle.sunReady { sun(battle) }
@@ -35,6 +40,7 @@ import SwiftUI
                 }.frame(width: g.size.width, height: g.size.height)
             }
         }
+        .onChange(of: dragging) { _, active in if !active { stopMoving() } }
         .onChange(of: runtime.battle?.paused) { _, _ in clearInput() }
         .onChange(of: runtime.battle?.cards.isEmpty) { _, _ in clearInput() }
         .onDisappear { clearInput() }
@@ -86,17 +92,44 @@ import SwiftUI
     }
 
     private var joystick: some View {
-        ZStack {
-            Circle().fill(.black.opacity(0.48)).overlay(Circle().strokeBorder(.white.opacity(0.36), lineWidth: 1))
-            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right").foregroundStyle(.white.opacity(0.35))
-            Circle().fill(.white.opacity(0.72)).frame(width: 27, height: 27).offset(stick)
-        }.frame(width: 86, height: 86).contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-            let dx = value.location.x - 43, dy = value.location.y - 43
-            let length = hypot(dx,dy), scale = min(1,30/max(1,length))
-            stick = CGSize(width: dx * scale, height: dy * scale)
-            runtime.steering = CGVector(dx: stick.width / 30, dy: stick.height / 30)
-        }.onEnded { _ in clearInput() }).accessibilityLabel("이동 조이스틱")
+        GeometryReader { region in
+            let diameter = min(144, max(112, region.size.height * 0.60))
+            let radius = diameter / 2
+            let travel = diameter * 0.31
+            let origin = stickOrigin ?? CGPoint(x: radius + 18, y: region.size.height - radius - 14)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ZStack {
+                    Circle().fill(.black.opacity(0.36))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.39), lineWidth: 1.5))
+                    Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                        .font(.title3).foregroundStyle(.white.opacity(0.36))
+                    Circle().fill(.white.opacity(dragging ? 0.84 : 0.62))
+                        .frame(width: diameter * 0.35, height: diameter * 0.35).offset(stick)
+                }.frame(width: diameter, height: diameter)
+                    .position(x: min(max(radius, origin.x), region.size.width - radius),
+                              y: min(max(radius, origin.y), region.size.height - radius))
+            }.contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .updating($dragging) { _, state, _ in state = true }
+                    .onChanged { value in
+                        stickOrigin = value.startLocation
+                        let dx = value.translation.width, dy = value.translation.height
+                        let length = hypot(dx, dy)
+                        let fraction = min(1, max(0, (length - 5) / (travel - 5)))
+                        let scale = fraction / max(1, length)
+                        stick = CGSize(width: dx * scale * travel, height: dy * scale * travel)
+                        runtime.steering = CGVector(dx: dx * scale, dy: dy * scale)
+                    }.onEnded { _ in stopMoving() })
+        }.accessibilityElement(children: .ignore)
+            .accessibilityLabel("이동 조이스틱").accessibilityHint("왼쪽 아래에서 원하는 방향으로 끌어 이동")
+            .accessibilityIdentifier("haesol.joystick")
+    }
+
+    private func stopMoving() {
+        stickOrigin = nil
+        stick = .zero
+        runtime.steering = .zero
     }
 
     private func sun(_ b: HaesolBattle) -> some View {
@@ -116,7 +149,7 @@ import SwiftUI
     }
 
     private func clearInput() {
-        stick = .zero; targeting = false; runtime.steering = .zero; runtime.aiming = nil
+        stopMoving(); targeting = false; runtime.aiming = nil
     }
 
     private var pausePanel: some View {

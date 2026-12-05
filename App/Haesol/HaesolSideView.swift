@@ -28,7 +28,7 @@ import SwiftUI
                 case .prologue:
                     HaesolCampusPage(index: runtime.archive.pendingProloguePage ?? 0, replay: false,
                                      next: runtime.nextProloguePage, back: leave)
-                case .camp: HaesolCampView(runtime: runtime, showTraining: campTraining, exit: leave)
+                case .camp: HaesolCampView(runtime: runtime, showTraining: campTraining, exit: leave, settings: { settings = true })
                     .onAppear { campTraining = false }
                 case .briefing, .afterword: HaesolDialogueView(runtime: runtime)
                 case .battle: HaesolBattleView(runtime: runtime, reduced: reduced, settings: { settings = true }, exit: leave)
@@ -57,7 +57,7 @@ import SwiftUI
         }
         .onChange(of: phase) { _, new in runtime.sceneActive(new == .active) }
         .onChange(of: fighting) { _, value in model.setSideBattlePlaying(value) }
-        .onDisappear { model.setSideBattlePlaying(false); runtime.sound.quiet(); HaesolOrientation.setLandscape(false) }
+        .onDisappear { model.setSideBattlePlaying(false); runtime.sceneActive(false); HaesolOrientation.setLandscape(false) }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 Form {
@@ -137,61 +137,49 @@ struct HaesolCampusPage: View {
                     Button(replay ? "수첩으로" : "본편으로", action: back)
                         .font(.subheadline.bold()).frame(minHeight: 44).accessibilityIdentifier("haesol.prologue.back")
                 }.padding(.horizontal, 16).frame(height: 44).background(Color.black)
-                GeometryReader { stage in
-                    Image("HSFirstCampus").resizable().scaledToFill()
-                        .frame(width: stage.size.width, height: stage.size.height, alignment: .top)
-                        .clipped().contentShape(Rectangle())
-                        .accessibilityLabel("대학교 캠퍼스에 선 스물두 살 해솔")
-                        .accessibilityIdentifier("haesol.prologue.art")
-                }.ignoresSafeArea(.container, edges: .horizontal)
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("강해솔 · 스물두 살").font(.headline).foregroundStyle(.yellow)
-                        ScrollView {
-                            Text(HaesolPrologue.pages[index]).font(.system(.title3, design: .serif))
-                                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("haesol.prologue.line")
-                        }.id(index)
-                    }
-                    VStack(alignment: .trailing) {
-                        Text("\(index + 1) / \(HaesolPrologue.pages.count)").font(.caption.monospacedDigit())
-                        Button(index + 1 == HaesolPrologue.pages.count ? (replay ? "수첩으로" : "첫 캠프로") : "다음", action: next)
-                            .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
-                            .accessibilityIdentifier("haesol.prologue.next")
-                    }
-                }.padding(.horizontal, 18).padding(.vertical, 8)
-                    .frame(height: panelHeight)
-                    .background {
-                        HaesolDialogueBackdrop(art: "HSFirstCampus", artHeight: geo.size.height - 44 - panelHeight)
-                            .ignoresSafeArea(.container, edges: .horizontal)
-                    }
+                ZStack(alignment: .bottom) {
+                    GeometryReader { stage in
+                        Image("HSFirstCampus").resizable().scaledToFill()
+                            .frame(width: stage.size.width, height: stage.size.height, alignment: .top)
+                            .clipped().contentShape(Rectangle())
+                            .accessibilityLabel("대학교 캠퍼스에 선 스물두 살 해솔")
+                            .accessibilityIdentifier("haesol.prologue.art")
+                    }.ignoresSafeArea(.container, edges: .horizontal)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("강해솔 · 스물두 살").font(.headline).foregroundStyle(.yellow).shadow(color: .black, radius: 2)
+                            ScrollView {
+                                Text(HaesolPrologue.pages[index]).font(.system(.title3, design: .serif))
+                                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("haesol.prologue.line")
+                            }.id(index)
+                        }
+                        VStack(alignment: .trailing) {
+                            Text("\(index + 1) / \(HaesolPrologue.pages.count)").font(.caption.monospacedDigit())
+                            Button(index + 1 == HaesolPrologue.pages.count ? (replay ? "수첩으로" : "첫 캠프로") : "다음", action: next)
+                                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+                                .accessibilityIdentifier("haesol.prologue.next")
+                        }
+                    }.padding(.horizontal, 18).padding(.vertical, 8)
+                        .frame(height: panelHeight)
+                        .background { HaesolCaptionShade() }
+                }
             }.frame(width: geo.size.width, height: geo.size.height)
         }.background(Color.black)
     }
 }
 
-private struct HaesolDialogueBackdrop: View {
-    var art: String?
-    var artHeight: CGFloat
-    var fitsIllustration = false
-
+private struct HaesolCaptionShade: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
     var body: some View {
-        GeometryReader { panel in
-            ZStack {
-                if let art {
-                    Image(decorative: art).resizable()
-                        .aspectRatio(contentMode: fitsIllustration ? .fit : .fill)
-                        .frame(width: panel.size.width, height: max(1, artHeight), alignment: fitsIllustration ? .center : .top)
-                        .clipped().scaleEffect(x: 1, y: -1)
-                        .frame(width: panel.size.width, height: panel.size.height, alignment: .top)
-                        .blur(radius: 9, opaque: false)
-                }
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.44), location: 0),
-                    .init(color: .black.opacity(0.80), location: 0.18),
-                    .init(color: Color(red: 0.043, green: 0.052, blue: 0.07).opacity(0.98), location: 0.72)
-                ], startPoint: .top, endPoint: .bottom)
-            }.frame(width: panel.size.width, height: panel.size.height).clipped()
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        if opaque {
+            Color.black
+        } else {
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.38), location: 0),
+                .init(color: .black.opacity(0.60), location: 0.20),
+                .init(color: .black.opacity(0.70), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }
     }
 }
 
@@ -249,8 +237,8 @@ private struct HaesolDialogueView: View {
                 if index + 1 < story.lines.count { dayPage = index + 1 }
                 else { dayPage = nil; runtime.turnPage() }
             }, back: { dayPage = nil }, skip: nil)
-            .task(id: index) { runtime.sound.speak(story.lines[index]) }
-            .onDisappear { runtime.sound.quiet() }
+            .task(id: index) { runtime.storyPage(story.lines[index]) }
+            .onDisappear { runtime.endStoryOverlay() }
     }
 }
 
@@ -319,60 +307,59 @@ struct HaesolStoryPage: View {
                             }.accessibilityIdentifier("haesol.briefBack")
                         }
                     }.padding(.horizontal, 16).frame(minHeight: 44).background(.black.opacity(0.72))
-                    if let sceneArt = staging.sceneArt {
-                        GeometryReader { scene in
-                            ZStack {
-                                Image(decorative: sceneArt).resizable().scaledToFill()
-                                    .frame(width: scene.size.width, height: scene.size.height)
-                                    .blur(radius: 16).brightness(-0.30).clipped()
-                                    .allowsHitTesting(false).accessibilityHidden(true)
-                                Image(sceneArt).resizable().scaledToFit()
-                                    .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
-                                    .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
-                            }
-                            .frame(width: scene.size.width, height: scene.size.height)
-                            .contentShape(Rectangle()).clipped()
-                        }
-                    } else {
-                        HStack(spacing: 0) {
-                            portrait(leap && !reduced && !revealAge ? youngerPortrait : staging.leftArt,
-                                     listening: staging.speakerSide == 2, onLeft: true)
-                            portrait(staging.rightArt, listening: staging.speakerSide == 1, onLeft: false)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 7) {
-                                if staging.speakerSide == 0 {
-                                    Image(systemName: line?.speaker == "기록" ? "text.book.closed" : "waveform")
-                                        .foregroundStyle(.orange).accessibilityHidden(true)
+                    ZStack(alignment: .bottom) {
+                        if let sceneArt = staging.sceneArt {
+                            GeometryReader { scene in
+                                ZStack {
+                                    Image(decorative: sceneArt).resizable().scaledToFill()
+                                        .frame(width: scene.size.width, height: scene.size.height)
+                                        .blur(radius: 16).brightness(-0.30).clipped()
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                    Image(sceneArt).resizable().scaledToFit()
+                                        .accessibilityLabel(dayOff?.title ?? "다섯 명에게 동시에 번지는 검붉은 기운")
+                                        .accessibilityIdentifier(dayOff == nil ? "haesol.ending.illustration" : "haesol.life.illustration")
                                 }
-                                Text(line?.displaySpeaker(operatorName: model.save.profile.journey?.operatorName ?? "서윤") ?? "기록").font(.headline.bold()).foregroundStyle(.yellow)
-                                    .accessibilityIdentifier("haesol.speaker")
+                                .frame(width: scene.size.width, height: scene.size.height)
+                                .contentShape(Rectangle()).clipped()
                             }
-                            ScrollView {
-                                Text(Names.render(line?.text ?? stage.memory, profile: model.save.profile)).font(.system(.title3, design: .serif))
-                                    .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
-                                    .accessibilityIdentifier("haesol.line")
-                            }.id(index)
+                        } else {
+                            HStack(spacing: 0) {
+                                portrait(leap && !reduced && !revealAge ? youngerPortrait : staging.leftArt,
+                                         listening: staging.speakerSide == 2, onLeft: true)
+                                portrait(staging.rightArt, listening: staging.speakerSide == 1, onLeft: false)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("\(index + 1) / \(lines.count)")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            Button(nextTitle, action: next)
-                                .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
-                                .accessibilityIdentifier("haesol.next")
-                            if let skip, after || index + 1 < lines.count {
-                                Button(after ? "쉬는 날 읽기" : "대화 건너뛰기", action: skip).font(.caption)
-                                    .frame(minHeight: 34).accessibilityIdentifier(after ? "haesol.afterword.life" : "haesol.skip")
+                        HStack(alignment: .center, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack(spacing: 7) {
+                                    if staging.speakerSide == 0 {
+                                        Image(systemName: line?.speaker == "기록" ? "text.book.closed" : "waveform")
+                                            .foregroundStyle(.orange).accessibilityHidden(true)
+                                    }
+                                    Text(line?.displaySpeaker(operatorName: model.save.profile.journey?.operatorName ?? "서윤") ?? "기록").font(.headline.bold()).foregroundStyle(.yellow).shadow(color: .black, radius: 2)
+                                        .accessibilityIdentifier("haesol.speaker")
+                                }
+                                ScrollView {
+                                    Text(Names.render(line?.text ?? stage.memory, profile: model.save.profile)).font(.system(.title3, design: .serif))
+                                        .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                                        .accessibilityIdentifier("haesol.line")
+                                }.id(index)
                             }
-                        }.fixedSize(horizontal: true, vertical: false)
-                    }.padding(.horizontal, 20).padding(.vertical, 10).frame(height: boxHeight)
-                     .background {
-                         HaesolDialogueBackdrop(art: staging.sceneArt, artHeight: g.size.height - 44 - boxHeight,
-                                                fitsIllustration: true)
-                     }
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("\(index + 1) / \(lines.count)")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Button(nextTitle, action: next)
+                                    .buttonStyle(.borderedProminent).tint(.orange).controlSize(.large)
+                                    .accessibilityIdentifier("haesol.next")
+                                if let skip, after || index + 1 < lines.count {
+                                    Button(after ? "쉬는 날 읽기" : "대화 건너뛰기", action: skip).font(.caption)
+                                        .frame(minHeight: 34).accessibilityIdentifier(after ? "haesol.afterword.life" : "haesol.skip")
+                                }
+                            }.fixedSize(horizontal: true, vertical: false)
+                        }.padding(.horizontal, 20).padding(.vertical, 10).frame(height: boxHeight)
+                         .background { HaesolCaptionShade() }
+                    }
                 }
             }.frame(width: g.size.width, height: g.size.height).clipped()
              .task(id: leap) {
