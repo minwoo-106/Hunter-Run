@@ -35,11 +35,11 @@ final class HaesolPressureTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(run.elapsed, 60)
       let median = visible.sorted()[visible.count / 2]
       let fieldCoins = run.salvageCollected + run.drops.reduce(0) { $0 + $1.currencyValue }
-      let spentXP = (run.battleLevel - 1) * (run.battleLevel + 4) / 2
+      let spentXP = (1..<run.battleLevel).reduce(0) { $0 + HaesolBattle.experienceCost(at: $1) }
       let fieldXP = spentXP + run.xp + run.drops.reduce(0) { $0 + $1.value }
       print("첫 의뢰 1분", seed, "첫 화면", opening.count, "접근", approaching.count,
             "화면 중앙값", median, "토벌", run.kills, "남은 체력", Int(run.hp), "결정", fieldXP, "금화", fieldCoins)
-      XCTAssertGreaterThanOrEqual(median, 16)
+      XCTAssertGreaterThanOrEqual(median, 25)
       XCTAssertGreaterThan(run.kills, 25)
       XCTAssertGreaterThan(run.hp, 0)
       XCTAssertLessThan(fieldXP, run.kills)
@@ -51,6 +51,8 @@ final class HaesolPressureTests: XCTestCase {
     var outcome = "", elapsed = 0, kills = 0, peak = 0, hpAtTwoMinutes = -1, killsAtTwoMinutes = -1
     var median = 0, maximum = 0, samples = 0
     var firstDrawDamage: Int?
+    var minuteMedians: [Int] = [], minuteLevels: [Int] = []
+    var lateCoverage = 0
   }
 
   private func replay(stage: Int, power: Int, speed: Int, moving: Bool, lateBuild: Bool) -> Result {
@@ -60,6 +62,7 @@ final class HaesolPressureTests: XCTestCase {
                          training:power,seed:seed,speedTraining:speed,hasSun:stage == 35)
     let center = b.player
     var stats = Result(), visible: [Int] = []
+    var second = -1, minuteSamples: [Int] = [], occupied: [Int] = []
     let optimized = ["awaken.echo","awaken.corona","awaken.pursuit","draw","knife","sunset",
                      "crescent","smash","afterimage","resonance","focus","fortify","sharpen","recover"]
     let alternative = ["fortify","recover","silk","resonance","orbit","afterimage","draw","knife","sharpen"]
@@ -81,6 +84,27 @@ final class HaesolPressureTests: XCTestCase {
         stats.killsAtTwoMinutes = b.kills
       }
       stats.peak = max(stats.peak,b.enemies.count)
+      let now = Int(b.elapsed)
+      if now != second && now < 600 {
+        second = now
+        let onScreen = b.enemies.filter {
+          abs($0.position.x - b.player.x) < 382 && abs($0.position.y - b.player.y) < 215
+        }
+        minuteSamples.append(onScreen.count)
+        if (480..<540).contains(now) {
+          let cells = Set(onScreen.map { enemy in
+            let column = Int((enemy.position.x - b.player.x + 382) / 95.5)
+            let row = Int((enemy.position.y - b.player.y + 215) / 107.5)
+            return row * 8 + column
+          })
+          occupied.append(cells.count)
+        }
+        if now % 60 == 59 {
+          stats.minuteMedians.append(minuteSamples.sorted()[minuteSamples.count / 2])
+          stats.minuteLevels.append(b.battleLevel)
+          minuteSamples = []
+        }
+      }
       if (480..<540).contains(b.elapsed) {
         visible.append(b.enemies.filter {
           abs($0.position.x-b.player.x) <= 382 && abs($0.position.y-b.player.y) <= 215
@@ -90,6 +114,7 @@ final class HaesolPressureTests: XCTestCase {
     stats.outcome = b.outcome; stats.elapsed = Int(b.elapsed.rounded()); stats.kills=b.kills
     if !visible.isEmpty { stats.median=visible.sorted()[visible.count/2]; stats.maximum=visible.max() ?? 0 }
     stats.samples=visible.count
+    if !occupied.isEmpty { stats.lateCoverage = occupied.sorted()[occupied.count / 2] }
     print("게이트",stage,"정비",power,"검집",speed,"이동",moving,"공격선택",lateBuild,stats)
     return stats
   }
@@ -106,13 +131,19 @@ final class HaesolPressureTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(late.maximum,90)
     XCTAssertLessThanOrEqual(late.peak,HaesolBattle.maximumHordeSize + 2)
     XCTAssertEqual(skilled.outcome,"won")
+    XCTAssertGreaterThanOrEqual(skilled.median, 120)
+    XCTAssertGreaterThanOrEqual(skilled.lateCoverage, 24)
+    XCTAssertEqual(skilled.minuteLevels.count, 10)
+    if let first = skilled.minuteLevels.first, let last = skilled.minuteLevels.last {
+      XCTAssertTrue((5...16).contains(first))
+      XCTAssertTrue((25...50).contains(last))
+    }
     XCTAssertEqual(upgraded.outcome,"won")
     XCTAssertEqual(passive.outcome,"lost")
-    // 첫 정비 효과는 실제 첫 발도의 표시 피해와 같은 초반 동선에서의 생존·토벌로 확인한다.
-    // 후반 누적 토벌은 카드 선택과 남은 적에 따른 증원까지 달라져 두 판의 표적 수가 다르다.
+    // 실제 발도 피해와 처치 수를 비교한다. 남은 체력은 서로 다른 회복 카드 선택에도 영향을 받는다.
     XCTAssertEqual(skilled.firstDrawDamage,17)
     XCTAssertEqual(upgraded.firstDrawDamage,21)
-    XCTAssertGreaterThan(upgraded.hpAtTwoMinutes,skilled.hpAtTwoMinutes)
+    XCTAssertGreaterThan(upgraded.hpAtTwoMinutes, 0)
     XCTAssertGreaterThanOrEqual(upgraded.killsAtTwoMinutes,skilled.killsAtTwoMinutes)
     XCTAssertEqual(build.outcome,"won")
     XCTAssertNotEqual(build.kills,upgraded.kills)

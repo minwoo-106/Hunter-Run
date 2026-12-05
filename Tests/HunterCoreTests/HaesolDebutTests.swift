@@ -104,10 +104,15 @@ final class HaesolDebutTests: XCTestCase {
         let original = HaesolBattle(stageID: 1, difficulty: 0, availableSkills: ["orbit", "knife"],
                                     startingSkill: "knife", training: 0, seed: 173)
         var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
-        payload["xp"] = original.nextXP
+        // 예전 버전에서 20레벨에 경험치를 채우고 카드를 기다리던 판.
+        payload.removeValue(forKey: "crowdExperienceCurve")
+        payload["battleLevel"] = 20
+        payload["xp"] = 22
         var run = try JSONDecoder().decode(HaesolBattle.self, from: JSONSerialization.data(withJSONObject: payload))
         _ = run.advance(seconds: 0.1, moveX: 0, moveY: 0)
         XCTAssertFalse(run.cards.isEmpty)
+        XCTAssertEqual(run.nextXP, 22)
+        XCTAssertGreaterThan(HaesolBattle.experienceCost(at: 20), run.nextXP)
         archive.battle = run
         var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(archive)) as? [String: Any])
         old.removeValue(forKey: "prologuePage")
@@ -120,6 +125,8 @@ final class HaesolDebutTests: XCTestCase {
         XCTAssertTrue(Set(skillOffers).isSubset(of: ["orbit", "knife"]))
         let next = try XCTUnwrap(run.cards.first { $0.id == "knife" })
         resumed.battle?.choose(next.id)
+        XCTAssertEqual(resumed.battle?.battleLevel, 21)
+        XCTAssertEqual(resumed.battle?.xp, 0)
         XCTAssertEqual(resumed.battle?.skills, ["knife": 2])
         XCTAssertNil(resumed.pendingProloguePage)
     }

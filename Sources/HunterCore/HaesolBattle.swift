@@ -137,7 +137,14 @@ public struct HaesolBattle: Codable {
   public var sunReady: Bool {
     !sunUsed && (hasSun || stageID > 24 || (stageID == 24 && elapsed >= duration * 0.75))
   }
-  public var nextXP: Int { 2 + battleLevel }
+  // 이전 버전에서 중단한 판은 이미 받은 카드와 남은 경험치를 같은 비용으로 사용한다.
+  private var crowdExperienceCurve: Bool? = true
+  static func experienceCost(at level: Int) -> Int {
+    2 + level + max(0, level - 18) * 4 + max(0, level - 25) * 5
+  }
+  public var nextXP: Int {
+    crowdExperienceCurve == true ? Self.experienceCost(at: battleLevel) : 2 + battleLevel
+  }
   public var isFinalTargetDefeated: Bool { targetDefeated }
   public var currentChapter: Int { (stageID - 1) / 6 + 1 }
   private var random: HaesolRandom
@@ -149,12 +156,14 @@ public struct HaesolBattle: Codable {
   private var fixedTime = 0.0, nextSpawn = 0.0, nextAlly = 12.0, safeUntil = 0.0
   private var nextCrossing: Double?
   private var nextFront: Double?
+  private var crowdAnchor: HaesolPoint?
+  private var crowdAnchorTime: Double?
   private var nextHordeCoin: Double?
-  // 첫 작전에서 조작을 익힌 뒤, 각 작전의 후반 40% 동안 포위 병력이 증원된다.
+  // 10분 일반전과 15분 승급전에서 각각 같은 진행 비율에 포위망이 완성된다.
   private var frontStrength: Double {
-    stageID == 1 ? 0 : min(1, max(0, (elapsed / duration - 0.60) / 0.17))
+    min(1, max(0, (elapsed / duration - 0.20) / 0.60))
   }
-  static let maximumHordeSize = 210
+  static let maximumHordeSize = 320
   private var fieldCapacity: Int { 58 + Int(Double(Self.maximumHordeSize - 58) * frontStrength) + difficulty * 8 }
   public var strikeBonus: Double { bladeTrainingBonus + Double(powerBonus) * 1.5 }
   public var damageReduction: Double { Double(passives["brace"] ?? 0) * 0.12 }
@@ -580,13 +589,13 @@ extension HaesolBattle {
       spawn(type)
     }
     spawnCrossingPack()
-    if frontStrength == 0 && formation == nil { spawnFlanks() }
+    if frontStrength < 0.16 && formation == nil { spawnFlanks() }
   }
   /// 선두는 첫 화면 안에서 출발한다. 후속 분대는 양측에서 비스듬히 접근해 중앙에 회피 공간을 남긴다.
   private mutating func spawnFlanks() {
     let opening = elapsed < 0.1
-    let target = 30 + min(12, Int(elapsed / 20))
-    let count = min(opening ? 26 : 12, target - enemies.count)
+    let target = 50 + min(6, Int(elapsed / 20))
+    let count = min(opening ? 38 : 18, target - enemies.count)
     guard count > 0 else { return }
     let wave = Int(elapsed / 2)
     for slot in 0..<count {
@@ -605,8 +614,8 @@ extension HaesolBattle {
   /// 서로 다른 가장자리에서 전장을 가로질러 이동한다. 대열 사이로 이동하거나 직접 길을 벨 수 있다.
   private mutating func spawnFronts() {
     let intensity = frontStrength
-    nextFront = elapsed + 1.4 - intensity * 0.85
-    let count = min(Int(40 * intensity) + 2, fieldCapacity - 10 - enemies.count)
+    nextFront = elapsed + 1.2 - intensity * 0.72
+    let count = min(Int(54 * intensity) + 4, fieldCapacity - 10 - enemies.count)
     guard count > 0 else { return }
     let heading = Int(random.fraction() * 4)
     for slot in 0..<count {
@@ -733,7 +742,8 @@ extension HaesolBattle {
       * (1 + Double(currentChapter - 1) * 0.12 + challengePressure * 0.32 + elapsed / duration
         * 0.22)
     // 첫 장의 추격 늑대는 새 검으로 두 번, 첫 정비 뒤에는 한 번에 뚫리는 적이다.
-    let health = currentChapter == 1 && kind == "wolf" ? max(18, scaledHealth) : scaledHealth
+    let waveHealth = scaledHealth * (1 + (major ? 0.12 : 0.85) * frontStrength)
+    let health = currentChapter == 1 && kind == "wolf" ? max(18, waveHealth) : waveHealth
     let id = identifier()
     enemies.append(
       .init(
@@ -753,6 +763,15 @@ extension HaesolBattle {
   }
   private mutating func updateEnemies(_ dt: Double) {
     let massAssault = frontStrength > 0
+    // 한 무리의 폭만큼 벗어나면 포위가 풀린다. 잠시 멈춰 전리품을 줍는 시간은 허용한다.
+    if massAssault && (crowdAnchor?.distance(to: player) ?? .infinity) > 150 {
+      crowdAnchor = player
+      crowdAnchorTime = elapsed
+    }
+    var contactCount = 0
+    var firstContact = 0.0, heavyContact = 0.0
+    var strongestContact = 0.0
+    var contactPoint = player
     for i in enemies.indices {
       var enemy = enemies[i]
       if enemy.stunnedUntil > elapsed { continue }
@@ -842,11 +861,18 @@ extension HaesolBattle {
       if next.distance(to: player) < enemy.radius + 13 {
         // 첫 의뢰의 일반 적은 첫 1분 뒤부터 90초 동안 접촉 피해가 서서히 커진다.
         let contact: Double
-        if enemy.crossingExit != nil { contact = 0.65 }
+        if enemy.crossingExit != nil { contact = 0.65 + 0.45 * frontStrength }
         else if enemy.kind == "boss" { contact = 18 }
         else if enemy.chargeUntil > 0 { contact = 13 }
         else { contact = stageID == 1 ? min(5, 2.5 + max(0, elapsed - 60) / 90 * 2.5) : 7 }
-        hurt(contact, from: next)
+        if massAssault {
+          if contactCount == 0 { firstContact = contact }
+          if heavy { heavyContact = max(heavyContact, contact) }
+          contactCount += 1
+          if contact > strongestContact { strongestContact = contact; contactPoint = next }
+        } else {
+          hurt(contact, from: next)
+        }
         if enemy.embedded > 0 {
           delayed.append(
             .init(
@@ -856,6 +882,13 @@ extension HaesolBattle {
         }
       }
       enemies[i] = enemy
+    }
+    // 약한 측면 병사가 먼저 닿아 보스 타격을 상쇄하지 않게 한다. 포위 피해는 한 번만 적용한다.
+    if contactCount > 0 {
+      let pinned = min(1, max(0, elapsed - (crowdAnchorTime ?? elapsed) - 14) / 3)
+      let pressure = Double(min(6, contactCount - 1)) * 0.65 * frontStrength
+      hurt(max(heavyContact, firstContact + (strongestContact - firstContact + pressure) * pinned),
+           from: contactPoint)
     }
     // 문 반대편에 장시간 남은 일반 적이 전체 웨이브 한도를 점유하지 않게 한다.
     let incomingSun = delayed.first { $0.kind == "sun" }
@@ -959,7 +992,7 @@ extension HaesolBattle {
       life: normal ? 0.30 : 0.60)
     let worth = boss ? 18 : (normal ? 1 : 8)
     // 측면 병력의 결정과 일반 금화는 무리 단위로 지급해 증원이 급성장으로 이어지지 않게 한다.
-    if enemy.crossingExit == nil || enemy.id.isMultiple(of: frontStrength > 0 ? 4 : 6) {
+    if enemy.crossingExit == nil || enemy.id.isMultiple(of: 6) {
       depositLoot(at: enemy.position, experience: worth, coins: 0)
     }
     var coins = boss ? 9 : !normal ? 4 : kills == 1 ? 3 : kills.isMultiple(of: 8) ? 1 : 0

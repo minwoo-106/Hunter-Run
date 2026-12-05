@@ -803,6 +803,7 @@ final class HaesolBattleTests: XCTestCase {
     func wave(_ stage: Int, _ second: Double) throws -> HaesolBattle {
       var battle = try fixture(game(stage)) {
         $0["elapsed"] = second
+        $0["nextFront"] = 2000 // 셔터 편대만 관찰한다.
         $0["nextAlly"] = 2000
         $0["eliteCount"] = 2
       }
@@ -1188,24 +1189,45 @@ final class HaesolBattleTests: XCTestCase {
 
   func testFirstBladeTuneChangesNumberOfDrawsAgainstLateFirstGateWolf() throws {
     // 첫 의뢰 9분 시점에 실제 생성되는 늑대 체력. 현재 위치·기술·적 상태가 같은 두 판을 재생한다.
-    let health = 16 * (1 + 0.9 * 0.22)
+    var wave = try fixture(game()) { $0["elapsed"] = 540 }
+    wave.advance(seconds: 0.1, moveX: 0, moveY: 0)
+    let health = try XCTUnwrap(wave.enemies.first { $0.kind == "wolf" }).maxHP
+    XCTAssertGreaterThan(health, 34)
+    XCTAssertLessThanOrEqual(health, 42)
     for rank in 0...1 {
       let base = HaesolBattle(stageID: 1, difficulty: 0, availableSkills: ["draw"],
                               startingSkill: "draw", training: rank, seed: 39)
       var battle = try fixture(base) {
         $0["elapsed"] = 540
         $0["nextSpawn"] = 2000
+        $0["nextFront"] = 2000
         $0["enemies"] = [enemy(850, "wolf", base.player.offset(95, 0), hp: health)]
       }
       battle.advance(seconds: 0.1, moveX: 0, moveY: 0)
-      if rank == 0 {
-        XCTAssertEqual(try XCTUnwrap(battle.enemies.first?.hp), health - 17, accuracy: 0.0001)
-        XCTAssertEqual(battle.kills, 0)
-        for _ in 0..<6 { battle.advance(seconds: 0.2, moveX: 0, moveY: 0) }
-      }
+      XCTAssertEqual(try XCTUnwrap(battle.enemies.first?.hp), health - (rank == 0 ? 17 : 20.5), accuracy: 0.0001)
+      for _ in 0..<6 { battle.advance(seconds: 0.2, moveX: 0, moveY: 0) }
+      XCTAssertEqual(battle.kills, rank == 0 ? 0 : 1)
+      for _ in 0..<6 where battle.kills == 0 { battle.advance(seconds: 0.2, moveX: 0, moveY: 0) }
       XCTAssertEqual(battle.kills, 1)
       XCTAssertTrue(battle.enemies.isEmpty)
     }
+  }
+
+  func testFirstTrainingRetainsHealthAdvantageAfterIdenticalContact() throws {
+    var remaining: [Double] = []
+    for rank in 0...1 {
+      let base = HaesolBattle(stageID: 1, difficulty: 0, availableSkills: ["draw"],
+                              startingSkill: "draw", training: rank, seed: 39)
+      var battle = try fixture(base) {
+        $0["elapsed"] = 60
+        $0["nextSpawn"] = 2000
+        $0["enemies"] = [enemy(850, "wolf", base.player, hp: 100)]
+      }
+      battle.advance(seconds: 0.1, moveX: 0, moveY: 0)
+      XCTAssertLessThan(battle.hp, base.hp)
+      remaining.append(battle.hp)
+    }
+    XCTAssertGreaterThan(remaining[1], remaining[0])
   }
 
   func testNewHunterCanFinishActualTenMinuteGateAndReachFirstAwakening() {
@@ -1220,8 +1242,8 @@ final class HaesolBattleTests: XCTestCase {
     var firstAwakening: Double?
     for _ in 0..<4000 where b.outcome == "playing" {
       if !b.cards.isEmpty {
-        let id =
-          order.first(where: { desired in b.cards.contains { $0.id == desired } }) ?? b.cards[0].id
+        let healing = b.hp < b.maxHP * 0.55 ? b.cards.first { $0.id == "recover" } : nil
+        let id = healing?.id ?? order.first(where: { desired in b.cards.contains { $0.id == desired } }) ?? b.cards[0].id
         b.choose(id)
         if firstAwakening == nil && !b.awakenings.isEmpty { firstAwakening = b.elapsed }
       }
