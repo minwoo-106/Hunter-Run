@@ -20,7 +20,14 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
 
 @MainActor final class HaesolRuntime: ObservableObject {
     enum Screen { case entrance, prologue, camp, briefing, battle, report, afterword, ending }
-    @Published private(set) var screen: Screen = .entrance
+    @Published private(set) var screen: Screen = .entrance {
+        didSet {
+            guard oldValue != screen else { return }
+            overlayScore = nil
+            sound.changeScene()
+            updateScore()
+        }
+    }
     @Published var error: String?
     private(set) var archive = HaesolArchive()
     private var repository: HaesolRepository?
@@ -32,6 +39,9 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     private var nextHUD = 0.0
     private var nextSave = 0.0
     private var active = true
+    private var audioInterrupted = false
+    private var overlayScore: HaesolScore?
+    private var combatVoices = HaesolCombatVoices()
     private var interruption: NSObjectProtocol?
     var profile: HaesolProfile { archive.profile }
     var battle: HaesolBattle? { archive.battle }
@@ -79,8 +89,21 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             self.error = "해솔의 출격 기록을 열지 못했어요. 본편으로 돌아갔다 다시 열어주세요."
         }
         interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor in self?.pause() }
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            Task { @MainActor in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.audioInterrupted = true
+                    self.pause()
+                case .ended:
+                    self.audioInterrupted = false
+                    if options.contains(.shouldResume) { self.updateScore() }
+                @unknown default: break
+                }
+            }
         }
     }
     deinit { if let interruption { NotificationCenter.default.removeObserver(interruption) } }
@@ -111,6 +134,35 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         return archive
     }
     #endif
+    private func updateScore() {
+        guard active, !audioInterrupted, error == nil else { return }
+        if let overlayScore { sound.track(overlayScore); return }
+        switch screen {
+        case .entrance: break
+        case .camp: sound.track(.camp)
+        case .prologue, .ending, .report: sound.track(.story)
+        case .briefing: sound.track(stage.isSpecial ? .tension : .story)
+        case .afterword: sound.track(stage.id == 36 ? .tension : .story)
+        case .battle:
+            if battle?.paused == false { sound.track(stage.isSpecial ? .rank : .patrol) }
+            else { sound.quiet() }
+        }
+    }
+    func storyPage(_ line: HaesolLine?, staging: HaesolStaging? = nil, tense: Bool = false) {
+        let score: HaesolScore = tense ? .tension : .story
+        if overlayScore != score {
+            overlayScore = score
+            updateScore()
+        }
+        guard active, !audioInterrupted else { return }
+        if let line { sound.speak(line, staging: staging) } else { sound.finishPage() }
+    }
+    func endStoryOverlay() {
+        guard overlayScore != nil else { return }
+        overlayScore = nil
+        sound.finishPage()
+        updateScore()
+    }
     func enter() {
         guard screen == .entrance else { return }
         if archive.receipt != nil {
@@ -121,6 +173,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         else if archive.briefingStage != nil { screen = .briefing }
         else if archive.pendingProloguePage != nil && !loadFailed { screen = .prologue }
         else { screen = .camp }
+        if screen == .briefing || screen == .afterword { playLine() }
     }
     func nextProloguePage() {
         guard screen == .prologue else { return }
@@ -153,7 +206,8 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if commit(copy) { screen = .briefing; playLine() }
     }
     private func playLine() {
-        if dialogue.indices.contains(archive.line) { sound.speak(dialogue[archive.line]) }
+        guard active, !audioInterrupted, dialogue.indices.contains(archive.line) else { return }
+        sound.speak(dialogue[archive.line], staging: stage.staging(after: screen == .afterword, at: archive.line))
     }
     func turnPage() {
         guard screen == .briefing || screen == .afterword else { return }
@@ -162,12 +216,12 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             if commit(copy) { playLine() }
         } else if screen == .afterword && stage.id == 36 {
             var copy = archive; copy.line = stage.outro.count
-            if commit(copy) { sound.quiet(); screen = .ending }
+            if commit(copy) { screen = .ending }
         } else if screen == .afterword { finishReport() } else { deploy() }
     }
     func cancelBriefing() {
         var copy = archive; copy.briefingStage = nil; copy.line = 0
-        if commit(copy) { sound.quiet(); screen = .camp }
+        if commit(copy) { screen = .camp }
     }
     func deploy() {
         guard screen == .briefing, archive.battle == nil, profile.canEnter(stage, difficulty: archive.difficulty) else { return }
@@ -175,8 +229,8 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         var generator = SystemRandomNumberGenerator()
         guard copy.beginBattle(using: &generator) else { return }
         if commit(copy) {
-            sound.quiet(); screen = .battle; steering = .zero; nextSave = 0; nextHUD = 0
-            sound.track(special: stage.isSpecial)
+            combatVoices = HaesolCombatVoices()
+            screen = .battle; steering = .zero; nextSave = 0; nextHUD = 0
         }
     }
     func tick(_ delta: Double) {
@@ -201,6 +255,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     private func play(_ events: [HaesolHit]) {
         guard !events.isEmpty else { return }
         let kinds = Set(events.map(\.kind))
+        if let cue = combatVoices.next(events: kinds, at: battle?.elapsed ?? 0) { sound.vocal(cue) }
         for role in HaesolCompanion.allCases where kinds.contains(role.skill) {
             switch role {
             case .warrior: sound.effect("HSPatrolGuard")
@@ -209,7 +264,8 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             case .cleric: sound.effect("HSPatrolBloom")
             }
         }
-        if kinds.contains("salvage") { sound.effect("HSFieldCoin") }
+        if !kinds.isDisjoint(with: ["salvage", "fieldMagnet"]) { sound.effect("HSFieldCoin") }
+        if kinds.contains("fieldChest") { sound.effect("HSReward") }
         if kinds.contains("sunBeam") { sound.effect("HSSunrise") }
         if kinds.contains("sun"), haptic { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
         if kinds.contains("break") { sound.effect("HSArmor") }
@@ -239,22 +295,31 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         archive.battle?.setPaused(true); return commit(archive)
     }
     func resume() {
-        guard active, error == nil, archive.battle != nil else { return }
+        guard active, !audioInterrupted, error == nil, archive.battle != nil else { return }
         if let run = archive.battle, run.outcome != "playing" { settle(won: run.outcome == "won"); return }
         archive.battle?.setPaused(false)
-        if commit(archive) { sound.track(special: stage.isSpecial) }
+        if commit(archive) { updateScore() }
     }
-    func sceneActive(_ value: Bool) { active = value; if !value { pause() } }
+    func sceneActive(_ value: Bool) {
+        active = value
+        if value { updateScore() }
+        else if battle?.paused == false { pause() }
+        else { sound.quiet() }
+    }
     func withdraw() { settle(won: false) }
     private func settle(won: Bool) {
         var copy = archive
         guard copy.settleBattle(won: won) else { return }
-        if commit(copy) { steering = .zero; aiming = nil; sound.quiet(); screen = .report; if won { sound.effect("HSReward") } }
+        if commit(copy) {
+            steering = .zero; aiming = nil; screen = .report
+            if won { sound.effect("HSReward") }
+            else if copy.receipt?.defeated == true { sound.vocal(.sob) }
+        }
     }
     func retryFromReport() {
         var copy = archive
         guard screen == .report, copy.prepareRetry(), commit(copy) else { return }
-        sound.quiet(); screen = .briefing; playLine()
+        screen = .briefing; playLine()
     }
     func readAfterword() {
         guard archive.receipt?.won == true else { return }
@@ -263,6 +328,6 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     }
     func finishReport() {
         var copy = archive; copy.receipt = nil; copy.line = 0; copy.showingAfterword = false
-        if commit(copy) { screen = .camp; sound.quiet() }
+        if commit(copy) { screen = .camp }
     }
 }
