@@ -68,7 +68,7 @@ workflows:
       - build/portrait-checks/*.png
       - build/life-metrics*.txt
   ios-demo:
-    name: Hunter Run 2.1.0 - 해솔 키우기 외전
+    name: Hunter Run 2.1.1 - 해솔 키우기 외전
     instance_type: mac_mini_m2
     max_build_duration: 45
     triggering:
@@ -111,7 +111,7 @@ workflows:
         script: |
           set -euo pipefail
           python3 scripts/package-ios.py build/Build/Products/Release-iphoneos/HunterRun.app build
-          python3 scripts/verify-installer.py build/HunterRun-2.1.0-build69-unsigned.ipa --version 2.1.0 --build 69 --output build/HunterRun-2.1.0-build69-verification.json
+          python3 scripts/verify-installer.py build/HunterRun-2.1.1-build70-unsigned.ipa --version 2.1.1 --build 70 --output build/HunterRun-2.1.1-build70-verification.json
       - name: Package season-one character voice previews
         script: python3 scripts/package-character-preview.py build
     artifacts:
