@@ -127,14 +127,6 @@ final class HaesolSound {
             }
         }
     }
-    func vocal(_ cue: HaesolVoiceCue) {
-        let volume = voiceVolume
-        guard volume > 0 else { return }
-        AudioWorker.shared.enqueue { [self] in
-            stopVoice()
-            playVoice(cue.rawValue, volume: volume)
-        }
-    }
     private func playVoice(_ key: String, volume: Float) {
         guard begin() else { return }
         if voices[key] == nil, let file = url(key, "wav") {

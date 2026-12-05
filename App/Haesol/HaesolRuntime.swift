@@ -41,7 +41,6 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     private var active = true
     private var audioInterrupted = false
     private var overlayScore: HaesolScore?
-    private var combatVoices = HaesolCombatVoices()
     private var interruption: NSObjectProtocol?
     var profile: HaesolProfile { archive.profile }
     var battle: HaesolBattle? { archive.battle }
@@ -229,7 +228,6 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         var generator = SystemRandomNumberGenerator()
         guard copy.beginBattle(using: &generator) else { return }
         if commit(copy) {
-            combatVoices = HaesolCombatVoices()
             screen = .battle; steering = .zero; nextSave = 0; nextHUD = 0
         }
     }
@@ -255,7 +253,6 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     private func play(_ events: [HaesolHit]) {
         guard !events.isEmpty else { return }
         let kinds = Set(events.map(\.kind))
-        if let cue = combatVoices.next(events: kinds, at: battle?.elapsed ?? 0) { sound.vocal(cue) }
         for role in HaesolCompanion.allCases where kinds.contains(role.skill) {
             switch role {
             case .warrior: sound.effect("HSPatrolGuard")
@@ -313,7 +310,6 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if commit(copy) {
             steering = .zero; aiming = nil; screen = .report
             if won { sound.effect("HSReward") }
-            else if copy.receipt?.defeated == true { sound.vocal(.sob) }
         }
     }
     func retryFromReport() {

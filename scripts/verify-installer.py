@@ -50,6 +50,11 @@ def main():
                 assert hashlib.sha256(bundled(clip['file'])).hexdigest() == clip['sha256'], clip['file'] + ' 음성 불일치'
             voice_counts[catalog_name] = len(catalog['clips'])
         side_audio = sorted((root / 'Resources').glob('HSMusic*.m4a')) + sorted((root / 'Resources').glob('HSVoice*.wav'))
+        story_cues = {"HSVoiceOops.wav", "HSVoiceWonder.wav", "HSVoiceLaugh.wav"}
+        packaged_cues = {n.rsplit('/', 1)[-1] for n in names if n.startswith(prefix) and n.rsplit('/', 1)[-1].startswith("HSVoice") and n.endswith(".wav")}
+        assert packaged_cues == story_cues, "외전 음성 구성 불일치"
+        for name in ["HSHit.wav", "HSCrit.wav", "HSArmor.wav", "HSSlash.wav", "HSSunrise.wav"]:
+            assert bundled(name) == (root / "Resources" / name).read_bytes(), name + " 전투 효과음 불일치"
         for source in side_audio:
             assert bundled(source.name) == source.read_bytes(), source.name + ' 외전 음향 불일치'
         assert not any(n.endswith(('combat-v3-golden.json', 'haesol_h17.wav')) for n in names), '제외된 자산 혼입'
