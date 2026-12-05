@@ -258,11 +258,25 @@ final class HaesolSideUITests: XCTestCase {
         let pause = app.buttons["haesol.pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         let zone = app.descendants(matching: .any)["haesol.joystick"].firstMatch
-        XCTAssertTrue(zone.exists)
-        XCTAssertGreaterThan(zone.frame.width, 200)
-        XCTAssertGreaterThan(zone.frame.height, 150)
-        let start = zone.coordinate(withNormalizedOffset: CGVector(dx: 0.66, dy: 0.62))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 42, dy: -18)))
+        let offers = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "haesol.card."))
+        // 시작 기술이 회전검이면 화면을 읽는 동안 첫 무리가 쓰러져 성장 선택이 먼저 열릴 수 있다.
+        var moved = false
+        for _ in 0..<8 {
+            if offers.firstMatch.exists {
+                offers.firstMatch.tap()
+                continue
+            }
+            guard zone.waitForExistence(timeout: 1) else { continue }
+            let bounds = zone.frame
+            XCTAssertGreaterThan(bounds.width, 200)
+            XCTAssertGreaterThan(bounds.height, 150)
+            let start = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: bounds.minX + bounds.width * 0.66, dy: bounds.minY + bounds.height * 0.62))
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 42, dy: -18)))
+            moved = true
+            break
+        }
+        XCTAssertTrue(moved, "성장 선택을 마치면 넓은 이동 영역으로 돌아와야 합니다.")
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
         pause.tap()
