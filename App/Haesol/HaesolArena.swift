@@ -112,6 +112,7 @@ extension HaesolPoint {
   private var warnings: [Int: HaesolEnemyWarning] = [:]
   private var lodgedKnives: [Int: SKNode] = [:]
   private var drops: [Int: SKSpriteNode] = [:]
+  private var supplyNode: SKNode?
   private var effects: [Int: SKNode] = [:]
   private var stageID = 0
   private var lastPlayer: CGPoint?
@@ -153,6 +154,7 @@ extension HaesolPoint {
     enemies.removeAll()
     props.removeAll()
     drops.removeAll()
+    supplyNode = nil
     effects.removeAll()
     warnings.removeAll()
     lodgedKnives.removeAll()
@@ -389,6 +391,19 @@ extension HaesolPoint {
       if coin && !reduced { node.position.y += 1.6 * sin(run.elapsed * 4 + Double(drop.id % 7)) }
     }
     Self.removeMissing(&drops, keeping: visibleDrops)
+    if let item = run.fieldSupply, bounds.contains(item.position.arenaPoint) {
+      if supplyNode?.name != item.kind.rawValue {
+        supplyNode?.removeFromParent()
+        let marker = makeSupplyMarker(item.kind)
+        world.addChild(marker)
+        supplyNode = marker
+      }
+      supplyNode?.position = item.position.arenaPoint
+      if !reduced { supplyNode?.position.y += 1.8 * sin(run.elapsed * 3.1) }
+    } else {
+      supplyNode?.removeFromParent()
+      supplyNode = nil
+    }
     var liveEffects = Set<Int>()
     var visibleSparks = 0
     for event in run.effects.reversed() {
@@ -469,6 +484,56 @@ extension HaesolPoint {
     for id in nodes.keys.filter({ !ids.contains($0) }) {
       nodes.removeValue(forKey: id)?.removeFromParent()
     }
+  }
+  private func supplyLabel(_ text: String, size: CGFloat) -> SKLabelNode {
+    let label = SKLabelNode(fontNamed: "AppleSDGothicNeo-Bold")
+    label.attributedText = NSAttributedString(string: text, attributes: [
+      .font: UIFont.boldSystemFont(ofSize: size), .foregroundColor: UIColor.white,
+      .strokeColor: UIColor.black, .strokeWidth: -4
+    ])
+    label.verticalAlignmentMode = .center
+    return label
+  }
+  private func makeSupplyMarker(_ kind: HaesolFieldSupply.Kind) -> SKNode {
+    let magnet = kind == .magnet
+    let tint = magnet ? ice : gold
+    let badge = SKShapeNode(circleOfRadius: 17)
+    badge.name = kind.rawValue
+    badge.zPosition = 3000
+    badge.fillColor = UIColor(white: 0.08, alpha: 0.90)
+    badge.strokeColor = tint
+    badge.lineWidth = 2
+    if magnet {
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: -7, y: 8))
+      path.addLine(to: CGPoint(x: -7, y: -1))
+      path.addQuadCurve(to: CGPoint(x: 0, y: -9), control: CGPoint(x: -7, y: -9))
+      path.addQuadCurve(to: CGPoint(x: 7, y: -1), control: CGPoint(x: 7, y: -9))
+      path.addLine(to: CGPoint(x: 7, y: 8))
+      let horseshoe = SKShapeNode(path: path)
+      horseshoe.lineWidth = 5
+      horseshoe.strokeColor = tint
+      badge.addChild(horseshoe)
+      for x in [-7.0, 7.0] {
+        let tip = SKSpriteNode(color: .white, size: CGSize(width: 5, height: 4))
+        tip.position = CGPoint(x: x, y: 6)
+        badge.addChild(tip)
+      }
+    } else {
+      let chest = SKShapeNode(rectOf: CGSize(width: 21, height: 15), cornerRadius: 3)
+      chest.fillColor = UIColor.brown
+      chest.strokeColor = tint
+      chest.lineWidth = 2
+      badge.addChild(chest)
+      let band = SKSpriteNode(color: tint, size: CGSize(width: 21, height: 2))
+      band.position.y = 1
+      badge.addChild(band)
+      badge.addChild(SKSpriteNode(color: .white, size: CGSize(width: 4, height: 5)))
+    }
+    let label = supplyLabel(magnet ? "자석" : "보물상자", size: 11)
+    label.position.y = -25
+    badge.addChild(label)
+    return badge
   }
 
   private static func polygon(_ vertices: [CGPoint], color: UIColor) -> SKShapeNode {
@@ -557,6 +622,13 @@ extension HaesolPoint {
     let r = max(4, event.radius)
     node.position = end
     switch event.kind {
+    case "fieldMagnet", "fieldChest":
+      let magnet = event.kind == "fieldMagnet"
+      node.addChild(ring(r, magnet ? ice : gold, 2))
+      let reward = "수당 +\(HaesolFieldSupply.chestCoins)" + (event.damage > 0 ? " · 체력 +\(event.damage)" : "")
+      let label = supplyLabel(magnet ? "자석 · 결정 흡수" : reward, size: 14)
+      label.position.y = 43
+      node.addChild(label)
     case "sunBeam", "sun":
       return HaesolSunriseVisual(event: event, atlas: HaesolCombatSprites.flareAtlas, reduced: reduced)
     case "level", "awakening":

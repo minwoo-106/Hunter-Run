@@ -75,4 +75,40 @@ final class HaesolLootTests: XCTestCase {
     XCTAssertEqual(report.fieldCoins, 0)
     XCTAssertEqual(report.coins, 4)
   }
+
+  func testTimedFieldSuppliesRequireContactAndPersistAcrossResume() throws {
+    func resume(_ battle: HaesolBattle) throws -> HaesolBattle {
+      try JSONDecoder().decode(HaesolBattle.self, from: JSONEncoder().encode(battle))
+    }
+    var run = try preparedRun { fields, point in
+      fields["elapsed"] = 19.9
+      fields["hp"] = 50
+      fields["drops"] = [["id": 800, "position": ["x": point.x - 700, "y": point.y], "value": 2],
+                         ["id": 801, "position": ["x": point.x - 700, "y": point.y], "value": 0, "coins": 3]]
+    }
+    run.advance(seconds: 0.2, moveX: 0, moveY: 0)
+    let magnet = try XCTUnwrap(run.fieldSupply)
+    XCTAssertEqual(magnet.kind, .magnet)
+    XCTAssertGreaterThan(magnet.position.distance(to: run.player), 30)
+    XCTAssertEqual(run.xp, 0)
+    run = try resume(run)
+    for _ in 0..<15 { run.advance(seconds: 1.0 / 30, moveX: 1, moveY: 0) }
+    XCTAssertNil(run.fieldSupply)
+    XCTAssertTrue(run.effects.contains { $0.kind == "fieldMagnet" })
+    run = try resume(run)
+    for _ in 0..<30 { run.advance(seconds: 1.0 / 30, moveX: 0, moveY: 0) }
+    XCTAssertEqual(run.xp, 2)
+    XCTAssertEqual(run.drops.map(\.id), [801])
+    XCTAssertEqual(run.salvageCollected, 0)
+    while run.elapsed < 65.1 { run.advance(seconds: 0.25, moveX: 0, moveY: 0) }
+    XCTAssertEqual(run.fieldSupply?.kind, .chest)
+    XCTAssertEqual(run.hp, 50)
+    for _ in 0..<15 { run.advance(seconds: 1.0 / 30, moveX: 1, moveY: 0) }
+    XCTAssertTrue(run.effects.contains { $0.kind == "fieldChest" })
+    run = try resume(run)
+    run.advance(seconds: 0.25, moveX: 0, moveY: 0)
+    XCTAssertNil(run.fieldSupply)
+    XCTAssertEqual(run.salvageCollected, 6)
+    XCTAssertEqual(run.hp, 65)
+  }
 }

@@ -79,6 +79,12 @@ public struct HaesolDrop: Codable, Identifiable {
   var coins: Int?
   public var currencyValue: Int { coins ?? 0 }
 }
+public struct HaesolFieldSupply: Codable {
+  public enum Kind: String, Codable { case magnet, chest }
+  public static let chestCoins = 6
+  public let kind: Kind
+  public let position: HaesolPoint
+}
 public struct HaesolCard: Codable, Equatable, Identifiable {
   public let id, title, detail: String
 }
@@ -114,6 +120,9 @@ public struct HaesolBattle: Codable {
   public private(set) var terrain: [HaesolTerrain] = []
   public private(set) var effects: [HaesolHit] = []
   public private(set) var drops: [HaesolDrop] = []
+  public private(set) var fieldSupply: HaesolFieldSupply?
+  private var supplyWave: Int?
+  private var magnetUntil: Double?
   private var recoveredCoins: Int?
   public var salvageCollected: Int { recoveredCoins ?? 0 }
   public private(set) var cards: [HaesolCard] = []
@@ -266,7 +275,7 @@ public struct HaesolBattle: Codable {
     self.speedTraining = min(100, max(0, speedTraining))
     self.hasSun = hasSun
     self.learnedFlame = hasFlame
-    maxHP = 100 + Double(self.training) * 2.5
+    maxHP = Self.startingHealth(training: self.training)
     hp = maxHP
     let allowed = Self.skillIDs.filter(availableSkills.contains)
     pool = allowed.isEmpty ? ["draw"] : allowed
@@ -456,7 +465,7 @@ extension HaesolBattle {
         switch effect.kind {
         case "sun","sunBeam","ripple","lure","crosswind","worldRoll","quakeBed","lionCharge","lionFlank",
              "lionRoar","thread","solarDrop","mark","lanceFall",
-             "allyShield","allyArrow","allyMage","allyHeal": return false
+             "allyShield","allyArrow","allyMage","allyHeal","fieldMagnet","fieldChest": return false
         default: break
         }
         excess -= 1
@@ -571,6 +580,27 @@ extension HaesolBattle {
       spawn(type)
     }
     spawnCrossingPack()
+    if frontStrength == 0 && formation == nil { spawnFlanks() }
+  }
+  /// 선두는 첫 화면 안에서 출발한다. 후속 분대는 양측에서 비스듬히 접근해 중앙에 회피 공간을 남긴다.
+  private mutating func spawnFlanks() {
+    let opening = elapsed < 0.1
+    let target = 30 + min(12, Int(elapsed / 20))
+    let count = min(opening ? 26 : 12, target - enemies.count)
+    guard count > 0 else { return }
+    let wave = Int(elapsed / 2)
+    for slot in 0..<count {
+      let side = (wave + slot).isMultiple(of: 2) ? 1.0 : -1.0
+      let rank = slot / 2
+      let lane = Double((rank * 53 + wave * 19) % 295 - 147)
+      let depth = (opening ? 142.0 : 275.0) + Double(rank % 4) * 29
+      let start = player.offset(side * depth, lane)
+      let exitLane = lane >= 0 ? 85.0 : -85.0
+      let exit = bound(player.offset(-side * 360, exitLane), margin: 25)
+      guard start == bound(start, margin: 25), !obstructed(start, radius: 16) else { continue }
+      // 분대에 섞인 추격병은 해솔이 방향을 바꿔도 계속 따라온다.
+      spawn(rank.isMultiple(of: 4) ? "scout" : "wolf", crossingFrom: start, exit: slot % 8 == 1 ? nil : exit)
+    }
   }
   /// 서로 다른 가장자리에서 전장을 가로질러 이동한다. 대열 사이로 이동하거나 직접 길을 벨 수 있다.
   private mutating func spawnFronts() {
@@ -663,7 +693,13 @@ extension HaesolBattle {
   private var challengePressure: Double { Double(difficulty) * min(1, elapsed / 160) }
   // 첫 검날 정비는 초반 도망 동선을 벗어나 직접 약한 적을 돌파할 수 있게 한다.
   private var bladeTrainingBonus: Double {
-    training > 0 ? 3.5 + Double(training - 1) * 2 : 0
+    Self.startingStrikeBonus(training: training)
+  }
+  public static func startingHealth(training: Int) -> Double {
+    100 + Double(min(100, max(0, training))) * 2.5
+  }
+  public static func startingStrikeBonus(training: Int) -> Double {
+    training > 0 ? 3.5 + Double(min(100, training) - 1) * 2 : 0
   }
   private mutating func spawn(_ kind: String, bearing: Double? = nil, crossingFrom: HaesolPoint? = nil, exit: HaesolPoint? = nil) {
     var p = player
@@ -804,8 +840,12 @@ extension HaesolBattle {
       }
       enemy.position = next
       if next.distance(to: player) < enemy.radius + 13 {
-        // 옆으로 가로지르는 무리와 살짝 부딪치는 피해는 작다. 추격대의 정면 공격은 그대로 받는다.
-        let contact = enemy.crossingExit != nil ? (frontStrength > 0 ? 0.65 : 1.5) : (enemy.kind == "boss" ? 18 : (enemy.chargeUntil > 0 ? 13 : 7))
+        // 첫 의뢰의 일반 적은 첫 1분 뒤부터 90초 동안 접촉 피해가 서서히 커진다.
+        let contact: Double
+        if enemy.crossingExit != nil { contact = 0.65 }
+        else if enemy.kind == "boss" { contact = 18 }
+        else if enemy.chargeUntil > 0 { contact = 13 }
+        else { contact = stageID == 1 ? min(5, 2.5 + max(0, elapsed - 60) / 90 * 2.5) : 7 }
         hurt(contact, from: next)
         if enemy.embedded > 0 {
           delayed.append(
@@ -918,13 +958,13 @@ extension HaesolBattle {
       normal ? "kill" : "break", source, enemy.position, radius: normal ? 17 : 48, damage: value,
       life: normal ? 0.30 : 0.60)
     let worth = boss ? 18 : (normal ? 1 : 8)
-    // 후반 지원 병력은 무리 단위로 결정을 떨어뜨린다.
-    if enemy.crossingExit == nil || frontStrength == 0 || enemy.id.isMultiple(of: 4) {
+    // 측면 병력의 결정과 일반 금화는 무리 단위로 지급해 증원이 급성장으로 이어지지 않게 한다.
+    if enemy.crossingExit == nil || enemy.id.isMultiple(of: frontStrength > 0 ? 4 : 6) {
       depositLoot(at: enemy.position, experience: worth, coins: 0)
     }
     var coins = boss ? 9 : !normal ? 4 : kills == 1 ? 3 : kills.isMultiple(of: 8) ? 1 : 0
-    if normal, coins > 0, frontStrength > 0 {
-      if elapsed >= (nextHordeCoin ?? 0) { nextHordeCoin = elapsed + 10 }
+    if normal, coins > 0 {
+      if elapsed >= (nextHordeCoin ?? 0) { nextHordeCoin = elapsed + (frontStrength > 0 ? 10 : 15) }
       else { coins = 0 }
     }
     if coins > 0 {
@@ -1577,6 +1617,7 @@ extension HaesolBattle {
     }
   }
   private mutating func collect() {
+    updateFieldSupply()
     var pickedUp = 0
     for i in drops.indices.reversed() {
       let d = drops[i].position.distance(to: player)
@@ -1584,6 +1625,8 @@ extension HaesolBattle {
         xp += drops[i].value
         pickedUp += drops[i].currencyValue
         drops.remove(at: i)
+      } else if drops[i].value > 0, elapsed < (magnetUntil ?? 0) {
+        drops[i].position = drops[i].position.toward(player, by: min(36, d))
       } else if d < (drops[i].currencyValue > 0 ? 62 : 130) + reachBonus {
         drops[i].position = drops[i].position.toward(player, by: min(7.8, d))
       }
@@ -1591,6 +1634,35 @@ extension HaesolBattle {
     if pickedUp > 0 {
       recoveredCoins = salvageCollected + pickedUp
       emit("salvage", player, player, radius: 20, life: 0.29)
+    }
+  }
+  private mutating func updateFieldSupply() {
+    guard elapsed >= 20 else { return }
+    let wave = Int((elapsed - 20) / 45)
+    if supplyWave != wave {
+      let heading = atan2(direction.y, direction.x)
+      for offset in [0.0, 0.5, -0.5, 1, -1, 1.5, -1.5, .pi] {
+        let dx = cos(heading + offset), dy = sin(heading + offset)
+        let point = player.offset(dx * 92, dy * 92)
+        guard point == bound(point, margin: 22),
+              (1...5).allSatisfy({ !obstructed(player.offset(dx * Double($0) * 18.4, dy * Double($0) * 18.4), radius: 14) })
+        else { continue }
+        fieldSupply = .init(kind: wave.isMultiple(of: 2) ? .magnet : .chest, position: point)
+        supplyWave = wave
+        break
+      }
+    }
+    guard let item = fieldSupply, player.distance(to: item.position) < 30 else { return }
+    fieldSupply = nil
+    switch item.kind {
+    case .magnet:
+      magnetUntil = elapsed + 5
+      emit("fieldMagnet", player, player, radius: 46, life: 1.25)
+    case .chest:
+      recoveredCoins = salvageCollected + HaesolFieldSupply.chestCoins
+      let restored = min(maxHP - hp, maxHP * 0.15)
+      hp += restored
+      emit("fieldChest", player, player, radius: 40, damage: restored, life: 1.25)
     }
   }
 }
@@ -1668,7 +1740,7 @@ extension HaesolBattle {
     if chosen.count < 3 {
       chosen.append(.init(id: "fortify", title: "호흡 정돈", detail: "최대 체력과 현재 체력이 12 증가합니다."))
     }
-    if frontStrength > 0, hp < maxHP * 0.55, !chosen.contains(where: { $0.id == "recover" }) {
+    if hp < maxHP * 0.55, !chosen.contains(where: { $0.id == "recover" }) {
       chosen[chosen.count - 1] = .init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 28%만큼 회복합니다.")
     }
     cards = chosen
@@ -1693,6 +1765,8 @@ extension HaesolBattle {
       guard xp >= nextXP else { return }
       xp -= nextXP
       battleLevel += 1
+      // 첫 의뢰에서는 회전검을 늦게 익히더라도 레벨이 오를 때 체력을 조금 회복한다.
+      if stageID == 1 { hp = min(maxHP, hp + 6) }
       if Self.skillIDs.contains(id) {
         skills[id, default: 0] += 1
       } else if Self.passiveIDs.contains(id) {
