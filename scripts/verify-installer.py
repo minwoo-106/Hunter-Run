@@ -49,11 +49,14 @@ def main():
             for clip in catalog['clips']:
                 assert hashlib.sha256(bundled(clip['file'])).hexdigest() == clip['sha256'], clip['file'] + ' 음성 불일치'
             voice_counts[catalog_name] = len(catalog['clips'])
+        side_audio = sorted((root / 'Resources').glob('HSMusic*.m4a')) + sorted((root / 'Resources').glob('HSVoice*.wav'))
+        for source in side_audio:
+            assert bundled(source.name) == source.read_bytes(), source.name + ' 외전 음향 불일치'
         assert not any(n.endswith(('combat-v3-golden.json', 'haesol_h17.wav')) for n in names), '제외된 자산 혼입'
     report = dict(version=args.version, build=args.build, bundle=info['CFBundleIdentifier'],
                   file=args.ipa.name, bytes=args.ipa.stat().st_size,
                   sha256=hashlib.sha256(args.ipa.read_bytes()).hexdigest(),
-                  content=content_hashes, voices=voice_counts)
+                  content=content_hashes, voices=voice_counts, side_audio_files=len(side_audio))
     result = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -14,7 +14,7 @@ if not runtimes: raise SystemExit('No iOS runtime matching the selected Xcode si
 with open('build/simulators.json') as source:
     devices = [d for d in json.load(source)['devices'].get(runtimes[0]['identifier'], []) if d['isAvailable'] and 'iPhone' in d['name']]
 if not devices: raise SystemExit('No available iPhone on the selected runtime')
-device = next((d for name in ['iPhone 16 Pro', 'iPhone 17 Pro', 'iPhone 16'] for d in devices if d['name'] == name), devices[0])
+device = next((d for name in ['iPhone 17 Pro', 'iPhone 16 Pro', 'iPhone 16'] for d in devices if d['name'] == name), devices[0])
 print('UI simulator: ' + device['name'] + ' / iOS ' + sdk, file=sys.stderr)
 print(device['udid'])
 PY
