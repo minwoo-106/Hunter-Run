@@ -23,7 +23,12 @@ struct HaesolCardPresentation {
                 $0.title == HaesolBattle.skillName(result, hasFlame: battle.hasFlame)
             }
             kind = .awakening
-            artwork = battle.hasFlame ? "HSCardAwaken" : "HSCardSteelMastery"
+            if recipe == nil {
+                artwork = battle.hasFlame ? "HSCardAwaken" : "HSCardSteelMastery"
+            } else {
+                let steel = !battle.hasFlame && ["echo", "ripple", "pursuit", "thread"].contains(result)
+                artwork = (steel ? "HSCardAwakenSteel" : "HSCardAwaken") + result.capitalized
+            }
             name = recipe?.title ?? card.title
             level = nil
             detail = recipe?.detail ?? card.detail
@@ -32,10 +37,10 @@ struct HaesolCardPresentation {
             let current = battle.skills[id] ?? 0
             kind = current == 0 ? .newSkill : .upgrade
             switch id {
-            case "draw", "crescent", "smash", "guardblade", "sunset": artwork = battle.hasFlame ? "HSCardSlash" : "HSCardSteelStrike"
-            case "orbit": artwork = battle.hasFlame ? "HSCardOrbit" : "HSCardSteelStrike"
-            case "knife", "sunpin": artwork = "HSCardKnife"
-            default: artwork = "HSCardPassive" // 사자와 도깨비불 소환
+            case "draw": artwork = battle.hasFlame ? "HSCardSlash" : "HSCardSteelStrike"
+            case "orbit": artwork = battle.hasFlame ? "HSCardFlameOrbit" : "HSCardSteelOrbit"
+            case "knife": artwork = battle.hasFlame ? "HSCardFlameKnife" : "HSCardKnife"
+            default: artwork = "HSCardSkill" + id.capitalized
             }
             name = HaesolBattle.skillName(id, hasFlame: battle.hasFlame)
             level = Self.levelLabel(after: current)
@@ -43,10 +48,10 @@ struct HaesolCardPresentation {
             connection = HaesolBattle.awakeningGuide(hasFlame: battle.hasFlame).first {
                 $0.skill == id && battle.passives[$0.passive] != nil
             }.map { HaesolBattle.passiveName($0.passive) + " → " + $0.title }
-        } else if HaesolBattle.passiveName(id) != id {
+        } else if HaesolBattle.passiveIDs.contains(id) {
             let current = battle.passives[id] ?? 0
             kind = current == 0 ? .newPassive : .passiveUpgrade
-            artwork = "HSCardPassive"
+            artwork = "HSCardPassive" + id.capitalized
             name = HaesolBattle.passiveName(id)
             level = Self.levelLabel(after: current)
             // 게임이 선택한 연계 힌트는 본문에서 분리해 같은 문장을 두 번 읽지 않게 한다.
@@ -62,9 +67,9 @@ struct HaesolCardPresentation {
         } else {
             switch id {
             case "recover": kind = .heal; artwork = "HSCardHeal"
-            case "hold": kind = .hold; artwork = battle.hasFlame ? "HSCardAwaken" : "HSCardSteelMastery"
-            case "fortify": kind = .bolster; artwork = "HSCardHeal"
-            case "sharpen": kind = .bolster; artwork = battle.hasFlame ? "HSCardSlash" : "HSCardSteelStrike"
+            case "hold": kind = .hold; artwork = "HSCardHold"
+            case "fortify": kind = .bolster; artwork = "HSCardFortify"
+            case "sharpen": kind = .bolster; artwork = "HSCardSharpen"
             default: kind = .bolster; artwork = "HSCardPassive"
             }
             name = card.title
