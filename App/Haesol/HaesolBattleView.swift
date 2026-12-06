@@ -286,7 +286,6 @@ import SwiftUI
             }
         }.font(.caption.monospacedDigit()).frame(maxWidth: .infinity, alignment: .leading)
             .padding(12).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-            .accessibilityIdentifier("haesol.pause.stats")
     }
 
     private func loadout(_ b: HaesolBattle, active: Bool) -> some View {
