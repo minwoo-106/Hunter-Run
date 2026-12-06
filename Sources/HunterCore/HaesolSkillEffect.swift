@@ -99,7 +99,7 @@ public struct HaesolSkillEffect {
     guard let skill = Self.owners[event] ?? (HaesolBattle.skillIDs.contains(event) ? event : nil)
     else { return nil }
     self.skill = skill
-    rank = max(1, min(4, skills[skill] ?? 1))
+    rank = max(1, min(6, skills[skill] ?? 1))
     awakening = awakenings[skill]
   }
 }

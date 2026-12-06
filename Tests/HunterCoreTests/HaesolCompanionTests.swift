@@ -18,10 +18,18 @@ final class HaesolCompanionTests: XCTestCase {
   }
 
   func testSupportUsesTheDisplayedFormationAndKeepsRoleTargetsAndPower() throws {
+    // 24작전의 훈련 전 결계와 훈련으로 결계를 모두 해제한 경우를 각각 검증한다.
+    try verifySupport(rank:0, multiplier:0.76)
+    try verifySupport(rank:2, multiplier:1)
+  }
+
+  private func verifySupport(rank: Int, multiplier: Double) throws {
     for ally in HaesolCompanion.allCases {
       let hero = game.player
       let target = hero.offset(35, 0)
       var battle = try fixture {
+        $0["training"] = rank
+        $0["speedTraining"] = rank
         $0["hp"] = 60
         $0["nextAlly"] = 0
         $0["nextSpawn"] = 2000
@@ -44,7 +52,7 @@ final class HaesolCompanionTests: XCTestCase {
       } else {
         XCTAssertEqual(effect.to, target)
       }
-      let damage = [20.0, 28.0, 27.0, 0.0][ally.rawValue]
+      let damage = [20.0, 28.0, 27.0, 0.0][ally.rawValue] * multiplier
       XCTAssertEqual(battle.enemies[0].hp, 400 - damage)
       XCTAssertEqual(battle.hp, ally == .cleric ? 69 : 60)
       let visual = try XCTUnwrap(HaesolCombatVisual(event:effect,technique:nil))

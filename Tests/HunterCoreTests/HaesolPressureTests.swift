@@ -11,7 +11,7 @@ final class HaesolPressureTests: XCTestCase {
       let opening = run.enemies.filter {
         abs($0.position.x - center.x) < 382 && abs($0.position.y - center.y) < 215
       }
-      XCTAssertGreaterThanOrEqual(opening.count, 20)
+      XCTAssertTrue((2...5).contains(opening.count))
       XCTAssertGreaterThanOrEqual(opening.filter { $0.crossingExit == nil }.count, 2)
       XCTAssertEqual(run.hp, run.maxHP)
       run.advance(seconds: 0.25, moveX: 0, moveY: 0)
@@ -20,7 +20,7 @@ final class HaesolPressureTests: XCTestCase {
           $0.position.distance(to: center) < old.position.distance(to: center) - 7
         } ?? false
       }
-      XCTAssertGreaterThanOrEqual(approaching.count, 16)
+      XCTAssertEqual(approaching.count, opening.count)
       var visible: [Int] = []
       for _ in 0..<310 where run.elapsed < 60 && run.outcome == "playing" {
         if let card = run.cards.first { run.choose(card.id) }
@@ -39,7 +39,7 @@ final class HaesolPressureTests: XCTestCase {
       let fieldXP = spentXP + run.xp + run.drops.reduce(0) { $0 + $1.value }
       print("첫 의뢰 1분", seed, "첫 화면", opening.count, "접근", approaching.count,
             "화면 중앙값", median, "토벌", run.kills, "남은 체력", Int(run.hp), "결정", fieldXP, "금화", fieldCoins)
-      XCTAssertGreaterThanOrEqual(median, 25)
+      XCTAssertTrue((5...17).contains(median))
       XCTAssertGreaterThan(run.kills, 25)
       XCTAssertGreaterThan(run.hp, 0)
       XCTAssertLessThan(fieldXP, run.kills)
@@ -55,10 +55,12 @@ final class HaesolPressureTests: XCTestCase {
     var lateCoverage = 0
   }
 
-  private func replay(stage: Int, power: Int, speed: Int, moving: Bool, lateBuild: Bool) -> Result {
+  private func replay(stage: Int, power: Int, speed: Int, moving: Bool, lateBuild: Bool,
+                      first: String = "draw", unlocked: [String]? = nil,
+                      checkpoint: ((HaesolBattle) -> Void)? = nil) -> Result {
     let seed: UInt64 = stage == 35 ? 486 : 39
     let skills = stage == 35 ? ["draw","knife","sunset","crescent","smash"] : ["draw","knife","orbit"]
-    var b = HaesolBattle(stageID:stage,difficulty:0,availableSkills:skills,startingSkill:"draw",
+    var b = HaesolBattle(stageID:stage,difficulty:0,availableSkills:unlocked ?? skills,startingSkill:first,
                          training:power,seed:seed,speedTraining:speed,hasSun:stage == 35)
     let center = b.player
     var stats = Result(), visible: [Int] = []
@@ -87,6 +89,7 @@ final class HaesolPressureTests: XCTestCase {
       let now = Int(b.elapsed)
       if now != second && now < 600 {
         second = now
+        if now >= 480 && now % 8 == 0 { checkpoint?(b) }
         let onScreen = b.enemies.filter {
           abs($0.position.x - b.player.x) < 382 && abs($0.position.y - b.player.y) < 215
         }
@@ -115,8 +118,77 @@ final class HaesolPressureTests: XCTestCase {
     if !visible.isEmpty { stats.median=visible.sorted()[visible.count/2]; stats.maximum=visible.max() ?? 0 }
     stats.samples=visible.count
     if !occupied.isEmpty { stats.lateCoverage = occupied.sorted()[occupied.count / 2] }
-    print("게이트",stage,"정비",power,"검집",speed,"이동",moving,"공격선택",lateBuild,stats)
+    print("게이트",stage,first,"정비",power,"검집",speed,"이동",moving,"공격선택",lateBuild,stats)
     return stats
+  }
+
+  func testChapterPressureFollowsUnlocksInsteadOfCards() {
+    var last = 0
+    for stage in 1...36 {
+      let b = HaesolBattle(stageID:stage,difficulty:0,availableSkills:["draw"],
+                           startingSkill:"draw",training:0,seed:88)
+      let target = b.invasionTarget(at:480,final:false)
+      XCTAssertEqual(b.invasionTarget(at:0,final:false),3)
+      XCTAssertEqual(b.invasionTarget(at:60,final:false),24)
+      XCTAssertGreaterThanOrEqual(target,last)
+      XCTAssertLessThan(b.invasionTarget(at:450,final:false),target)
+      XCTAssertLessThan(b.invasionTarget(at:540,final:false),target)
+      XCTAssertLessThanOrEqual(b.invasionTarget(at:570,final:true),HaesolBattle.maximumHordeSize)
+      if stage == 1 { XCTAssertTrue((200...240).contains(target)) }
+      if stage >= 25 { XCTAssertEqual(target,300) }
+      last = target
+    }
+  }
+
+  func testProgressionByOpeningSkill() {
+    for first in ["draw", "knife", "orbit"] {
+      let early = replay(stage:1,power:0,speed:0,moving:true,lateBuild:true,first:first)
+      XCTAssertEqual(early.outcome,"won",first)
+      XCTAssertTrue((120...180).contains(early.median),first)
+      if early.minuteLevels.count >= 6 { XCTAssertTrue((24...32).contains(early.minuteLevels[5]),first) }
+      XCTAssertTrue((4...7).contains(early.minuteLevels.first ?? 0),first)
+    }
+    for (stage, first, count, training) in [(5,"knife",3,1),(13,"crescent",5,2),(25,"sunpin",8,3),(35,"sunset",10,3)] {
+      let run = replay(stage:stage,power:training,speed:training,moving:true,lateBuild:true,
+                       first:first,unlocked:Array(HaesolBattle.skillIDs.prefix(count)))
+      XCTAssertEqual(run.outcome,"won",first)
+      XCTAssertGreaterThanOrEqual(run.median,65,first)
+      XCTAssertLessThanOrEqual(run.peak,HaesolBattle.maximumHordeSize + 2)
+    }
+  }
+
+  func testLateBattleCheckpointRoundTrip() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let writer = HaesolSaveWriter(HaesolRepository(directory:dir))
+    var state = HaesolArchive()
+    state.runID = UUID()
+    var samples = [Double](), peak = 0
+    _ = replay(stage:35,power:3,speed:3,moving:true,lateBuild:true) { battle in
+      state.battle = battle
+      peak = max(peak,battle.enemies.count)
+      do {
+        let start = DispatchTime.now().uptimeNanoseconds
+        writer.checkpoint(state) { XCTFail("주기 저장 실패") }
+        samples.append(Double(DispatchTime.now().uptimeNanoseconds - start)/1_000_000)
+        // 곧바로 일시정지해도 이전 주기 저장이 최신 기록을 덮지 않아야 한다.
+        state.battle?.setPaused(true)
+        try writer.store(state)
+        var reader = HaesolRepository(directory:dir)
+        let saved = try reader.load()
+        XCTAssertEqual(reader.revision,samples.count * 2)
+        XCTAssertEqual(saved.battle?.paused,true)
+        XCTAssertEqual(saved.runID,state.runID)
+        XCTAssertEqual(saved.battle?.elapsed,battle.elapsed)
+        XCTAssertEqual(saved.battle?.enemies.count,battle.enemies.count)
+        XCTAssertEqual(saved.battle?.runReport?.dealt,battle.runReport?.dealt)
+      } catch { XCTFail("후반 저장 복구 실패 \(error)") }
+    }
+    XCTAssertEqual(samples.count,15)
+    if samples.count == 15 {
+      samples.sort()
+      print("35번 작전 후반 저장 요청 반환 \(samples.count)회 · 최대 \(peak)마리 · 중앙값 \(samples[7]) ms · 최대 \(samples[14]) ms")
+    }
   }
 
   func testRecordedEighthMinuteAndFirstUpgradeReplay() {
@@ -134,8 +206,10 @@ final class HaesolPressureTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(skilled.median, 120)
     XCTAssertGreaterThanOrEqual(skilled.lateCoverage, 24)
     XCTAssertEqual(skilled.minuteLevels.count, 10)
-    if let first = skilled.minuteLevels.first, let last = skilled.minuteLevels.last {
-      XCTAssertTrue((5...16).contains(first))
+    if skilled.minuteLevels.count == 10, let first = skilled.minuteLevels.first, let last = skilled.minuteLevels.last {
+      XCTAssertTrue((4...7).contains(first))
+      XCTAssertTrue((8...12).contains(skilled.minuteLevels[1]))
+      XCTAssertTrue((25...31).contains(skilled.minuteLevels[5]))
       XCTAssertTrue((25...50).contains(last))
     }
     XCTAssertEqual(upgraded.outcome,"won")
@@ -151,11 +225,17 @@ final class HaesolPressureTests: XCTestCase {
 
   // 자동 공격을 확인하려고 잠시 멈췄다가 같은 길로 다시 달리는 한 손 조작.
   // 목표 좌표를 추적하지 않고 조이스틱 입력을 고정하므로 두 판의 입력이 같다.
-  private func firstPatrol(_ archive: HaesolArchive, interval: Int, stick: Double) -> HaesolBattle {
+  private func firstPatrol(_ archive: HaesolArchive, interval: Int, stick: Double, legacy: Bool = false) throws -> HaesolBattle {
     var battle = HaesolBattle(stageID: archive.briefingStage ?? 1, difficulty: archive.difficulty,
                               availableSkills: archive.loadout,
                               startingSkill: archive.startingSkill, training: archive.profile.powerRank,
                               seed: 39, speedTraining: archive.profile.speedRank)
+    if legacy {
+      var state = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(battle)) as? [String:Any])
+      state.removeValue(forKey: "invasion")
+      battle = try JSONDecoder().decode(HaesolBattle.self, from: JSONSerialization.data(withJSONObject: state))
+      XCTAssertEqual(battle.skillCap, 4)
+    }
     // 재료를 챙기려고 지나온 길을 되짚는다. 추격대가 남은 길로 진입할 때는 포위될 수 있다.
     let directions = [(stick, 0.0), (-stick, 0.0)]
     // 처음 보는 기술부터 익히고, 이후 선호 무기(발도)를 올린다. 조합 공략은 사용하지 않는다.
@@ -173,12 +253,47 @@ final class HaesolPressureTests: XCTestCase {
     return battle
   }
 
-  func testFirstPatrolPaysForBladeAndRetry() throws {
+  func testNewPatrolTrainingAndRetry() throws {
+    for (interval, stick) in [(3,0.55), (6,0.55), (12,0.55), (3,0.25), (6,0.1)] {
+      var archive = HaesolArchive()
+      let first = try firstPatrol(archive, interval: interval, stick: stick)
+      print("첫 순찰",interval,stick,first.outcome,Int(first.elapsed),Int(first.hp),first.runReport?.lastHit ?? "")
+      XCTAssertEqual(first.outcome, "won")
+      XCTAssertEqual(first.elapsed, 600)
+      XCTAssertGreaterThanOrEqual(first.eliteKills, 5)
+      XCTAssertGreaterThan(first.salvageCollected, 0)
+      archive.battle = first
+      archive.runID = UUID()
+      XCTAssertTrue(archive.settleBattle(won: true))
+      let receipt = try XCTUnwrap(archive.receipt)
+      XCTAssertTrue(receipt.first)
+      XCTAssertEqual(receipt.fieldCoins, first.salvageCollected)
+      XCTAssertGreaterThanOrEqual(receipt.coins, 18)
+      let before = archive.profile.coins
+      XCTAssertTrue(archive.profile.train("power"))
+      XCTAssertEqual(archive.profile.coins, before - 18)
+      XCTAssertEqual(archive.profile.powerRank, 1)
+      XCTAssertEqual(archive.profile.speedRank, 0)
+      XCTAssertTrue(archive.prepareRetry())
+      XCTAssertEqual(archive.briefingStage, 1)
+      let retry = try firstPatrol(archive, interval: interval, stick: stick)
+      XCTAssertEqual(retry.outcome, "won")
+      XCTAssertEqual(retry.elapsed, 600)
+      archive.briefingStage = nil
+      archive.battle = retry
+      archive.runID = UUID()
+      XCTAssertTrue(archive.settleBattle(won: true))
+      XCTAssertTrue(archive.profile.cleared.contains(1))
+      XCTAssertEqual(archive.receipt?.first, false)
+    }
+  }
+
+  func testLegacyFirstPatrolPaysForBladeAndRetry() throws {
     // 회전검으로 양옆 대열을 정리하는 기존 세 동선과 포위망을 짧게만 왕복하는 초보 동선을 비교한다.
     let patrols = [(3, 0.55, true), (6, 0.55, true), (12, 0.55, true), (3, 0.25, false), (6, 0.1, false)]
     for (interval, stick, clearedFirstTry) in patrols {
       var archive = HaesolArchive()
-      let initial = firstPatrol(archive, interval: interval, stick: stick)
+      let initial = try firstPatrol(archive, interval: interval, stick: stick, legacy: true)
       XCTAssertEqual(initial.outcome, clearedFirstTry ? "won" : "lost")
       archive.battle = initial
       archive.runID = UUID()
@@ -195,7 +310,7 @@ final class HaesolPressureTests: XCTestCase {
       XCTAssertEqual(archive.profile.speedRank, 0)
       XCTAssertTrue(archive.prepareRetry())
       XCTAssertEqual(archive.briefingStage, 1)
-      let retry = firstPatrol(archive, interval: interval, stick: stick)
+      let retry = try firstPatrol(archive, interval: interval, stick: stick, legacy: true)
       XCTAssertEqual(retry.outcome, "won")
       XCTAssertEqual(retry.elapsed, 600, accuracy: 0.0001)
       archive.briefingStage = nil

@@ -30,6 +30,9 @@ public struct HaesolStage: Identifiable {
     public var isSpecial: Bool { id.isMultiple(of: 6) }
     public var duration: Double { isSpecial ? 900 : 600 }
     public var age: Int { chapter <= 2 ? 22 : chapter <= 4 ? 25 : 28 }
+    func baseXP(difficulty: Int) -> Int {
+        (90 + (chapter - 1) * 18) * (isSpecial ? 3 : 2) * [100, 130, 150][difficulty] / 200
+    }
     public var levelRequirement: Int { isSpecial ? [8, 15, 22, 29, 36, 43][chapter - 1] : 1 }
 }
 
@@ -121,7 +124,13 @@ public struct HaesolProfile: Codable {
             return nil
         }
         if stage.id > 1, !cleared.contains(stage.id - 1) { return "앞 의뢰를 마치면 열려요." }
-        if level < stage.levelRequirement { return "해솔 Lv.\(stage.levelRequirement)에 도전할 수 있어요. 완료한 게이트에서 경험치를 얻어 주세요." }
+        if level < stage.levelRequirement {
+            let missing = Self.experienceRequired(for: stage.levelRequirement) - experience
+            let replay = HaesolCampaign.stages[stage.id - 2]
+            let reward = replay.baseXP(difficulty: 1)
+            let runs = (missing + reward - 1) / reward
+            return "Lv.\(stage.levelRequirement)까지 경험치 \(missing) 필요 · 추천 \(replay.chapter)-5 강화 난이도\n승리당 \(reward) 경험치 · \(runs)회 승리 시 개방"
+        }
         return nil
     }
 
@@ -135,7 +144,7 @@ public struct HaesolProfile: Codable {
                 elapsed.isFinite, elapsed >= 0, fieldCoins >= 0, !victory || elapsed >= stage.duration else { return nil }
         let first = victory && !cleared.contains(stage.id)
         let newChallenge = victory && difficulty == 2 && !challengeClears.contains(stage.id)
-        let fullXP = (90 + (stage.chapter - 1) * 18) * (stage.isSpecial ? 3 : 2) * [100, 130, 150][difficulty] / 200
+        let fullXP = stage.baseXP(difficulty: difficulty)
         let fullCoins = (26 + stage.chapter * 4) * [100, 130, 150][difficulty] / 100
         let fraction = victory ? 1.0 : min(elapsed / stage.duration, 1.0) * 0.65
         let reward = HaesolReward(experience: Int(Double(fullXP) * fraction) + (first ? 35 : 0),

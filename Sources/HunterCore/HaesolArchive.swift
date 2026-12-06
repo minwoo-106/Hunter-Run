@@ -12,11 +12,15 @@ struct HaesolReceipt: Codable {
     let previousLevel: Int
     var recoveredCoins: Int?
     var defeated: Bool?
+    var report: HaesolRunReport?
+    var previous: HaesolRunReport?
     var fieldCoins: Int { recoveredCoins ?? 0 }
 }
 
 struct HaesolArchive: Codable {
     var profile = HaesolProfile()
+    var history: [String: HaesolStageHistory]?
+    func record(_ stage: Int, _ difficulty: Int) -> HaesolStageHistory? { history?["\(stage)-\(difficulty)"] }
     var battle: HaesolBattle?
     var runID: UUID?
     var receipt: HaesolReceipt?
@@ -60,16 +64,25 @@ struct HaesolArchive: Codable {
         return true
     }
 
-    mutating func settleBattle(won: Bool) -> Bool {
+    mutating func settleBattle(won requestedWin: Bool) -> Bool {
         guard let run = battle, let id = runID,
               HaesolCampaign.stages.indices.contains(run.stageID - 1) else { return false }
         let stage = HaesolCampaign.stages[run.stageID - 1]
+        // 저장 실패 후 귀환해도 이미 결정된 승패를 유지한다.
+        let won = run.outcome == "playing" ? requestedWin : run.outcome == "won"
         let previousLevel = profile.level
         guard let reward = profile.settle(runID: id, stage: stage, difficulty: run.difficulty,
                                          victory: won, elapsed: run.elapsed, fieldCoins: run.salvageCollected) else { return false }
         receipt = HaesolReceipt(stageID: stage.id, difficulty: run.difficulty, won: won, first: reward.firstClear,
                                 xp: reward.experience, coins: reward.coins, kills: run.kills, seconds: run.elapsed,
                                 previousLevel: previousLevel, recoveredCoins: run.salvageCollected, defeated: run.outcome == "lost")
+        if let summary = run.runReport {
+            let previous = record(stage.id, run.difficulty)
+            receipt?.report = summary
+            receipt?.previous = previous?.last
+            if history == nil { history = [:] }
+            history?["\(stage.id)-\(run.difficulty)"] = HaesolStageHistory(summary, won: won, previous: previous)
+        }
         battle = nil
         runID = nil
         line = 0
@@ -93,6 +106,25 @@ struct HaesolArchive: Codable {
         return ids.count <= 1 && ids.allSatisfy { (1...36).contains($0) }
             && (battle == nil) == (runID == nil)
             && (0...2).contains(difficulty) && line >= 0
+    }
+}
+
+/// 주기 저장과 즉시 저장의 순서를 보장한다. 정산·일시정지는 앞선 쓰기가 끝난 뒤 확정한다.
+final class HaesolSaveWriter {
+    private let queue = DispatchQueue(label: "HunterRun.Haesol.save", qos: .userInitiated)
+    private var repository: HaesolRepository
+
+    init(_ repository: HaesolRepository) { self.repository = repository }
+
+    func store(_ state: HaesolArchive) throws {
+        try queue.sync { try repository.store(state) }
+    }
+
+    func checkpoint(_ state: HaesolArchive, onFailure: @escaping @MainActor () -> Void) {
+        queue.async { [self] in
+            do { try repository.store(state) }
+            catch { DispatchQueue.main.async { onFailure() } }
+        }
     }
 }
 
