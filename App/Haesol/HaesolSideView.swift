@@ -10,6 +10,10 @@ import SwiftUI
     @AppStorage("haesol.effects") private var effects = 0.55
     @AppStorage("haesol.voice") private var voice = 0.75
     @AppStorage("haesol.haptic") private var vibration = true
+    @AppStorage("hs.cast") private var castOpacity = 0.85
+    @AppStorage("hs.party") private var partyOpacity = 0.65
+    @AppStorage("hs.shake") private var shake = true
+    @AppStorage("hs.bars") private var bars = 1
     @State private var settings = false
     @State private var campTraining = false
     private var fighting: Bool {
@@ -65,8 +69,21 @@ import SwiftUI
                     volume("전투 효과음", value: $effects)
                     volume("인물 음성", value: $voice)
                     Toggle("해오름 착탄 진동", isOn: $vibration)
+                    Section("전투 화면") {
+                        Picker("적 체력바", selection:$bars) {
+                            Text("모두 표시").tag(0)
+                            Text("주요 적과 피격 대상").tag(1)
+                            Text("주요 적만").tag(2)
+                        }
+                        Toggle("화면 흔들림",isOn:$shake)
+                        Text("내 기술 선명도 \(Int(castOpacity*100))%")
+                        Slider(value:$castOpacity,in:0.15...1,step:0.05)
+                        Text("동료 기술 선명도 \(Int(partyOpacity*100))%")
+                        Slider(value:$partyOpacity,in:0.15...1,step:0.05)
+                        Text("위험 예고와 해오름은 항상 또렷하게 표시합니다.").font(.caption)
+                    }
                 }
-                .navigationTitle("외전 소리와 진동").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("외전 설정").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("완료") { settings = false } }
             }.presentationCompactAdaptation(.fullScreenCover)
         }
@@ -424,6 +441,7 @@ private struct HaesolEndingView: View {
 private struct HaesolReportView: View {
     @ObservedObject var runtime: HaesolRuntime
     let openTraining: () -> Void
+    @State private var details = false
     var body: some View {
         if let data = runtime.archive.receipt {
             GeometryReader { g in
@@ -455,6 +473,24 @@ private struct HaesolReportView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 8) {
+                                if let report = data.report {
+                                    if data.defeated == true {
+                                        Text(data.seconds >= runtime.stage.duration ? "제한 시간 내 목표 미완료" : report.lastHit)
+                                            .foregroundStyle(.orange).bold()
+                                        let barrier = HaesolBattle.barrierPercent(stage:data.stageID,power:runtime.profile.powerRank,speed:runtime.profile.speedRank)
+                                        if data.seconds >= runtime.stage.duration && barrier > 0 && data.stageID != 36 {
+                                            Text("보스 결계가 피해의 \(barrier)%를 막아요. 훈련소에서 검날이나 검집을 강화하면 결계가 약해져요.").font(.caption)
+                                        } else {
+                                            Text(data.seconds >= runtime.stage.duration ? "마지막 1분에는 보스에게 공격을 집중하세요." : report.advice).font(.caption)
+                                        }
+                                    }
+                                    Button("전투 분석 · 이전 기록 비교") { details = true }
+                                        .accessibilityIdentifier("haesol.report.details")
+                                        .sheet(isPresented:$details) {
+                                            HaesolAnalysis(report:report,previous:data.previous,
+                                                best:runtime.archive.record(data.stageID,data.difficulty))
+                                        }
+                                }
                                 Text("귀환 정산").font(.subheadline.bold()).foregroundStyle(.secondary)
                                 Text(data.previousLevel < runtime.profile.level ? "해솔 Lv.\(data.previousLevel) → \(runtime.profile.level)" : "해솔 Lv.\(runtime.profile.level)")
                                     .font(.system(.title2, design: .serif).bold())
@@ -475,10 +511,19 @@ private struct HaesolReportView: View {
                                 .accessibilityIdentifier("haesol.afterword")
                         }
                         if !data.won || !data.first {
-                            ViewThatFits(in: .horizontal) {
-                                HStack { reportActions }
-                                ScrollView(.horizontal) { HStack { reportActions } }
-                            }
+                            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                                GridRow {
+                                    Button("바로 재도전") { runtime.retryFromReport() }
+                                        .buttonStyle(.borderedProminent).tint(.orange)
+                                        .accessibilityIdentifier("haesol.retry")
+                                    Button("대화부터") { runtime.retryFromReport(showBriefing: true) }
+                                        .accessibilityLabel("작전 대화부터 재도전").accessibilityIdentifier("haesol.retry.brief")
+                                }
+                                GridRow {
+                                    Button("훈련소", action: openTraining).accessibilityIdentifier("haesol.report.training")
+                                    Button("캠프로") { runtime.finishReport() }.accessibilityIdentifier("haesol.report.camp")
+                                }
+                            }.buttonStyle(.bordered).controlSize(.regular).font(.subheadline)
                         }
                     }.controlSize(.large).padding(.horizontal, 16).padding(.vertical, 10)
                      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -487,19 +532,61 @@ private struct HaesolReportView: View {
             }
         }
     }
-    @ViewBuilder private var reportActions: some View {
-        Button("재도전") { runtime.retryFromReport() }.buttonStyle(.borderedProminent).tint(.orange)
-            .accessibilityIdentifier("haesol.retry")
-        Button("훈련소", action: openTraining).buttonStyle(.bordered)
-            .accessibilityIdentifier("haesol.report.training")
-        Button("캠프로") { runtime.finishReport() }.buttonStyle(.bordered)
-            .accessibilityIdentifier("haesol.report.camp")
-    }
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
             Text(label)
             Spacer()
             Text(value).monospacedDigit().bold()
         }.font(.subheadline).accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityValue(value)
+    }
+}
+
+struct HaesolAnalysis: View {
+    let report: HaesolRunReport
+    let previous: HaesolRunReport?
+    let best: HaesolStageHistory?
+    @Environment(\.dismiss) private var dismiss
+    private let amber = Color(red:1,green:0.74,blue:0.35)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    Text("Lv.\(report.level)   ·   \(report.kills) 토벌   ·   \(report.forms) 각성   ·   \(HaesolRunReport.clock(report.seconds))")
+                        .font(.headline.monospacedDigit()).foregroundStyle(amber)
+                    Text("정예 \(report.elites)   중간 보스 \(report.midbosses)   아이템 \(report.pickups)   받은 피해 \(Int(report.taken.rounded()))")
+                    Text("기술별 유효 피해   \(Int(report.total))").font(.headline)
+                    if report.ranking.isEmpty { Text("기록된 피해가 없습니다.") }
+                    ForEach(report.ranking,id:\.self) { key in
+                        let damage = report.dealt[key] ?? 0
+                        let share = damage / max(1,report.total)
+                        HStack {
+                            Text(key).frame(width:110,alignment:.leading)
+                            ProgressView(value:share).tint(key == report.ranking.first ? amber : .mint)
+                            Text("\(Int(damage))  ·  \(share*100,specifier:"%.1f")%").monospacedDigit().frame(width:143,alignment:.trailing)
+                        }
+                    }
+                    Text("일반 공격과 각성 이후의 피해를 합산하며, 남은 체력을 넘긴 피해는 제외합니다.").font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    Text("같은 작전 · 같은 난도").font(.headline)
+                    if let previous {
+                        metric("토벌 수",report.kills,previous.kills)
+                        metric("유효 피해",Int(report.total),Int(previous.total))
+                        metric("생존 시간(초)",Int(report.seconds),Int(previous.seconds))
+                        metric("받은 피해",Int(report.taken),Int(previous.taken))
+                    } else { Text("첫 기록입니다. 다음 출격부터 직전 기록과 비교합니다.") }
+                    if let best {
+                        Text("개인 최고 기록").font(.headline).foregroundStyle(amber)
+                        Text("최다 토벌 \(best.kills)   ·   최대 피해 \(Int(best.damage))   ·   최장 생존 \(HaesolRunReport.clock(best.survival))")
+                        if let s = best.fastestBoss { Text("최단 보스전 \(s,specifier:"%.1f")초") }
+                        if let loss = best.leastTakenOnWin { Text("완주 시 최소 피격 피해 \(Int(loss))") }
+                    }
+                }.padding(20)
+            }.navigationTitle("전투 분석").navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("완료") { dismiss() } }
+        }.preferredColorScheme(.dark).presentationCompactAdaptation(.fullScreenCover)
+    }
+    private func metric(_ name:String,_ current:Int,_ old:Int) -> some View {
+        LabeledContent(name,value:"\(old) → \(current)  (\(String(format:"%+d",current-old)))")
     }
 }

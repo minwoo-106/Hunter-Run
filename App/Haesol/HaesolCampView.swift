@@ -6,6 +6,7 @@ import SwiftUI
     let settings: () -> Void
     @State private var tab: CampTab = .operations
     @State private var stageID = 1
+    @State private var showingBest = false
     @State private var difficulty = 0
     @State private var notebook = 0
     @State private var readingID: Int?
@@ -49,7 +50,7 @@ import SwiftUI
                     Spacer(minLength: 2)
                     Button(action: settings) {
                         Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
-                    }.accessibilityLabel("소리와 진동").accessibilityIdentifier("haesol.camp.sound")
+                    }.accessibilityLabel("외전 설정").accessibilityIdentifier("haesol.camp.sound")
                     Text("Lv.\(profile.level)").font(.headline.monospacedDigit())
                     Label("수당 \(profile.coins)", systemImage: "circle.hexagongrid.fill")
                         .font(.subheadline.monospacedDigit()).foregroundStyle(gold)
@@ -235,9 +236,18 @@ import SwiftUI
                             chip(["일반", "강화", "도전"][index], selected: difficulty == index) { difficulty = index }
                         }
                         if difficulty > 0 {
-                            Text(difficulty == 1 ? "수당·경험치 1.3배" : "수당·경험치 1.5배")
+                            Text(difficulty == 1 ? "기본 수당·경험치 1.3배" : "기본 수당·경험치 1.5배")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                    }
+                    if stageID >= 13 && stageID <= frontier {
+                        let barrier = HaesolBattle.barrierPercent(stage:stageID,power:profile.powerRank,speed:profile.speedRank)
+                        Label(barrier == 0 ? "훈련으로 보스 결계 무력화" : "보스가 피해 \(barrier)% 차단 · 훈련으로 약화 가능",systemImage:"shield.lefthalf.filled")
+                            .font(.caption).foregroundStyle(gold)
+                    }
+                    if let record = runtime.archive.record(stageID,difficulty) {
+                        Button("개인 기록 · 최고 \(record.kills) 토벌") { showingBest = true }
+                            .sheet(isPresented:$showingBest) { HaesolAnalysis(report:record.last,previous:record.prior,best:record) }
                     }
                     if let reason { Text(reason).font(.caption).foregroundStyle(gold).fixedSize(horizontal: false, vertical: true) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -258,6 +268,8 @@ import SwiftUI
                 Text("검날과 검집을 정비하면 다음 출격부터 적용돼요. 6·12번 작전을 마치면 2·3단계 훈련이 열려요.").font(.subheadline)
                 Text("검날 정비 \(profile.powerRank)/3 · 검집 개조 \(profile.speedRank)/3")
                     .font(.caption).foregroundStyle(gold)
+                Text("13작전부터 보스 결계가 피해를 24%, 25작전부터 36% 막아요. 검날은 한 단계에 8%p, 검집은 4%p씩 차단률을 낮춰요.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 ForEach(profile.trainingOptions) { item in
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -281,7 +293,7 @@ import SwiftUI
     @ViewBuilder private var skillRecords: some View {
         Text("익힌 기술 \(profile.skills.count) / \(HaesolBattle.skillIDs.count)").font(.headline)
             .foregroundStyle(gold).accessibilityIdentifier("haesol.journal.skills")
-        Text("출격할 때마다 익힌 기술 중 하나로 시작해요. 나머지는 전투 중 레벨업할 때 선택할 수 있어요. 한 전투에는 세 가지까지 쓸 수 있어요.").font(.subheadline)
+        Text("출격할 때마다 익힌 기술 중 하나로 시작해요. 나머지는 전투 중 레벨업할 때 선택할 수 있어요. 한 전투에서 액티브와 패시브를 각각 네 가지까지 익힐 수 있어요.").font(.subheadline)
         ForEach(HaesolBattle.skillIDs, id: \.self) { skill in
             let owned = profile.skills.contains(skill)
             Label(owned || hasFlame ? HaesolBattle.skillName(skill, hasFlame: hasFlame) : "미발견 기술",
@@ -397,7 +409,7 @@ import SwiftUI
         if !discovered.isEmpty {
             Text(discovered.joined(separator: " · ")).font(.subheadline).foregroundStyle(gold)
         }
-        Text("기술 4단계와 해당 패시브를 갖춘 뒤, 각성석을 보유한 상태에서 레벨을 올리면 각성을 선택할 수 있어요.")
+        Text("기술을 6단계까지 올리고 짝이 되는 패시브를 익히세요. 정예와 중간 보스가 남긴 각성석이 있으면 바로 각성할 수 있어요.")
             .font(.subheadline)
         let recipes = guide.filter { profile.skills.contains($0.skill) }
         ForEach(recipes.indices, id: \.self) { index in

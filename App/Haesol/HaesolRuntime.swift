@@ -30,7 +30,8 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     }
     @Published var error: String?
     private(set) var archive = HaesolArchive()
-    private var repository: HaesolRepository?
+    private var writer: HaesolSaveWriter?
+    private var saveGeneration = 0
     private(set) var loadFailed = false
     var steering = CGVector.zero
     var aiming: HaesolPoint?
@@ -82,7 +83,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             }
             #endif
             archive.battle?.setPaused(true)
-            repository = disk
+            writer = HaesolSaveWriter(disk)
         } catch {
             loadFailed = true
             self.error = "해솔의 출격 기록을 열지 못했어요. 본편으로 돌아갔다 다시 열어주세요."
@@ -181,16 +182,28 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if commit(copy), copy.pendingProloguePage == nil { screen = .camp }
     }
     @discardableResult private func commit(_ candidate: HaesolArchive) -> Bool {
-        guard !loadFailed, repository != nil else { return false }
+        guard !loadFailed, let writer else { return false }
+        saveGeneration += 1
         do {
-            try repository!.store(candidate)
+            try writer.store(candidate)
             archive = candidate
             objectWillChange.send()
             return true
         } catch {
-            archive.battle?.setPaused(true); steering = .zero; sound.quiet()
-            self.error = "출격 기록을 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해주세요."
+            saveFailed()
             return false
+        }
+    }
+    private func saveFailed() {
+        archive.battle?.setPaused(true); steering = .zero; aiming = nil; sound.quiet()
+        error = "출격 기록을 저장하지 못했어요. 저장 공간을 확인한 뒤 다시 시도해주세요."
+    }
+    private func checkpoint() {
+        saveGeneration += 1
+        let generation = saveGeneration
+        writer?.checkpoint(archive) { [weak self] in
+            guard let self, self.saveGeneration == generation else { return }
+            self.saveFailed()
         }
     }
     func learn(_ id: String) {
@@ -224,11 +237,14 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     }
     func deploy() {
         guard screen == .briefing, archive.battle == nil, profile.canEnter(stage, difficulty: archive.difficulty) else { return }
-        var copy = archive
+        startBattle(archive)
+    }
+    private func startBattle(_ prepared: HaesolArchive) {
+        var copy = prepared
         var generator = SystemRandomNumberGenerator()
         guard copy.beginBattle(using: &generator) else { return }
         if commit(copy) {
-            screen = .battle; steering = .zero; nextSave = 0; nextHUD = 0
+            screen = .battle; steering = .zero; aiming = nil; nextSave = 8; nextHUD = 0
         }
     }
     func tick(_ delta: Double) {
@@ -239,8 +255,22 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if run.outcome != "playing" { settle(won: run.outcome == "won"); return }
         if !run.cards.isEmpty { steering = .zero; aiming = nil }
         nextHUD -= delta; nextSave -= delta
-        if nextSave <= 0 || !run.cards.isEmpty { nextSave = 8; _ = commit(archive) }
+        if nextSave <= 0 || !run.cards.isEmpty {
+            nextSave = 8
+            checkpoint()
+        }
         if nextHUD <= 0 || !run.cards.isEmpty { nextHUD = 0.15; objectWillChange.send() }
+    }
+    func rerollCards() {
+        guard battle?.canReroll == true else { return }
+        var copy = archive
+        copy.battle?.reroll()
+        _ = commit(copy)
+    }
+    func autoGrowth(_ enabled: Bool) {
+        var copy = archive
+        copy.battle?.setAutoGrowth(enabled)
+        _ = commit(copy)
     }
     func pick(_ id: String) {
         guard let run = battle, !run.paused, run.cards.contains(where: { $0.id == id }) else { return }
@@ -303,7 +333,10 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         else if battle?.paused == false { pause() }
         else { sound.quiet() }
     }
-    func withdraw() { settle(won: false) }
+    func withdraw() {
+        guard let run = battle else { return }
+        settle(won: run.outcome == "won")
+    }
     private func settle(won: Bool) {
         var copy = archive
         guard copy.settleBattle(won: won) else { return }
@@ -312,10 +345,14 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             if won { sound.effect("HSReward") }
         }
     }
-    func retryFromReport() {
+    func retryFromReport(showBriefing: Bool = false) {
         var copy = archive
-        guard screen == .report, copy.prepareRetry(), commit(copy) else { return }
-        screen = .briefing; playLine()
+        guard screen == .report, copy.prepareRetry() else { return }
+        if showBriefing {
+            if commit(copy) { screen = .briefing; playLine() }
+            return
+        }
+        startBattle(copy)
     }
     func readAfterword() {
         guard archive.receipt?.won == true else { return }

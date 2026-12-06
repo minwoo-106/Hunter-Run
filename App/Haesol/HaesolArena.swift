@@ -50,6 +50,7 @@ struct HaesolArena: UIViewRepresentable {
     }
     func sync(foreground: Bool, reduced: Bool) {
       self.reduced = reduced
+      field.readOptions()
       guard let runtime, let run = runtime.battle else {
         suspend()
         return
@@ -103,6 +104,20 @@ extension HaesolPoint {
   private let camera = SKCameraNode(), world = SKNode()
   private let shade = SKSpriteNode(color: .black, size: .zero)
   private let reticle = SKNode()
+  private let life = SKSpriteNode(color:.black,size:CGSize(width:56,height:7))
+  private let fill = SKSpriteNode(color:.systemMint,size:CGSize(width:52,height:3))
+  private let feather = SKSpriteNode()
+  private var indicators: [String:SKNode] = [:]
+  private var landmark: SKSpriteNode?
+  private var effectOpacity: CGFloat = 0.85, allyOpacity: CGFloat = 0.65
+  private var shakeEnabled = true, bars = 1
+  func readOptions() {
+    let d = UserDefaults.standard
+    effectOpacity = CGFloat(d.object(forKey:"hs.cast") as? Double ?? 0.85)
+    allyOpacity = CGFloat(d.object(forKey:"hs.party") as? Double ?? 0.65)
+    shakeEnabled = d.object(forKey:"hs.shake") as? Bool ?? true
+    bars = d.object(forKey:"hs.bars") as? Int ?? 1
+  }
   private var textures: [String: SKTexture] = [:]
   private var motionFrames: [String: [SKTexture]] = [:]
   private var actor: FieldActor?
@@ -113,6 +128,41 @@ extension HaesolPoint {
   private var lodgedKnives: [Int: SKNode] = [:]
   private var drops: [Int: SKSpriteNode] = [:]
   private var supplyNode: SKNode?
+  private var prizeNodes: [SKNode] = []
+  private var tiles: [Int: SKTexture] = [:]
+  private func tile(_ sheet: Int, _ cell: Int) -> SKTexture {
+    let key = sheet * 16 + cell
+    if let cached = tiles[key] { return cached }
+    // 각 원화의 투명한 여백을 기준으로 구분한다. 원화는 위에서, SpriteKit은 아래에서 센다.
+    let row = cell / 4, column = cell % 4
+    let ys: [CGFloat]
+    switch sheet {
+    case 1: ys = [0, 313, 627, 933, 1254]
+    case 2: ys = [0, 313, 614, 911, 1254]
+    case 3: ys = [0, 313, 606, 897, 1254]
+    case 4: ys = [0, 313, 627, 928, 1254]
+    default: ys = [0, 313, 627, 940, 1254]
+    }
+    let xs: [CGFloat]
+    switch (sheet, row) {
+    case (1,1): xs = [0, 313, 625, 940, 1254]
+    case (1,2): xs = [0, 313, 610, 940, 1254]
+    case (1,3): xs = [0, 313, 612, 937, 1254]
+    case (2,3): xs = [0, 313, 614, 930, 1254]
+    case (3,0): xs = [0, 316, 627, 940, 1254]
+    case (3,1): xs = [0, 313, 627, 946, 1254]
+    case (3,2): xs = [0, 314, 627, 944, 1254]
+    case (3,3): xs = [0, 313, 614, 933, 1254]
+    case (4,1): xs = [0, 308, 627, 940, 1254]
+    default: xs = [0, 313, 627, 940, 1254]
+    }
+    let rect = CGRect(x: xs[column] / 1254, y: 1 - ys[row + 1] / 1254,
+                      width: (xs[column + 1] - xs[column]) / 1254, height: (ys[row + 1] - ys[row]) / 1254)
+    let art = SKTexture(rect: rect, in: texture("HSInvasion" + String(sheet)))
+    art.filteringMode = .linear
+    tiles[key] = art
+    return art
+  }
   private var effects: [Int: SKNode] = [:]
   private var stageID = 0
   private var lastPlayer: CGPoint?
@@ -151,10 +201,23 @@ extension HaesolPoint {
   }
   private func setup(_ run: HaesolBattle) {
     world.removeAllChildren()
+    indicators.removeAll()
+    landmark = nil
+    life.removeAllChildren()
+    life.zPosition = 4020
+    fill.anchorPoint = CGPoint(x:0,y:0.5)
+    fill.position.x = -26
+    life.addChild(fill)
+    feather.size = CGSize(width:17,height:17)
+    feather.position.x = 36
+    life.addChild(feather)
+    world.addChild(life)
     enemies.removeAll()
     props.removeAll()
     drops.removeAll()
     supplyNode = nil
+    prizeNodes.removeAll()
+    tiles.removeAll()
     effects.removeAll()
     warnings.removeAll()
     lodgedKnives.removeAll()
@@ -169,6 +232,7 @@ extension HaesolPoint {
       HaesolSunriseVisual.preload(atlas: HaesolCombatSprites.flareAtlas)
     }
     HaesolCombatSprites.preload(flame: run.hasFlame, support: run.stageID >= 3)
+    feather.texture = tile(7,11)
     let ground = texture("HSField\(stage.chapter)")
     let cell = CGSize(width: 254, height: 254)
     let group = SKTileGroup(tileDefinition: SKTileDefinition(texture: ground, size: cell))
@@ -245,7 +309,7 @@ extension HaesolPoint {
     let target = (sun ?? windup)?.to ?? run.player
     let focusX = run.player.x + (target.x - run.player.x) * 0.56 * framing
     let focusY = run.player.y + (target.y - run.player.y) * 0.56 * framing
-    let shake = reduced ? 0 : (sun.map { 3.5 * pow(max(0, 1 - ($0.lifetime - $0.remaining) / 0.22), 2) } ?? 0)
+    let shake = reduced || !shakeEnabled ? 0 : (sun.map { 3.5 * pow(max(0, 1 - ($0.lifetime - $0.remaining) / 0.22), 2) } ?? 0)
     camera.position = CGPoint(
       x: max(halfX, min(run.worldWidth - halfX, focusX)) + shake * sin(run.elapsed * 60),
       y: -max(halfY, min(run.worldHeight - halfY, focusY)) + shake * cos(run.elapsed * 58))
@@ -257,6 +321,13 @@ extension HaesolPoint {
       x: camera.position.x - halfX - 100, y: camera.position.y - halfY - 100,
       width: halfX * 2 + 200, height: halfY * 2 + 200)
     let player = run.player.arenaPoint
+    life.position = CGPoint(x:player.x,y:player.y-8)
+    let ratio = max(0,min(1,run.hp/run.maxHP))
+    fill.xScale = ratio
+    fill.color = ratio < 0.25 ? .systemRed : ratio < 0.5 ? .systemYellow : .systemMint
+    life.color = run.shielded ? .systemBlue : .black
+    feather.isHidden = !run.canRevive
+    updateGuidance(run,halfX:halfX,halfY:halfY)
     if let aim, run.sunReady {
       let dx = aim.x - run.player.x
       let dy = aim.y - run.player.y
@@ -269,7 +340,8 @@ extension HaesolPoint {
       reticle.isHidden = true
     }
     let moved = lastPlayer.map { hypot($0.x - player.x, $0.y - player.y) > 0.05 } ?? false
-    if run.elapsed != lastActorTime {
+    let advanced = run.elapsed != lastActorTime
+    if advanced {
       actor?.place(
         player, facing: player.x - (lastPlayer?.x ?? player.x), time: run.elapsed,
         stepping: moved && !reduced, reduced: reduced)
@@ -329,22 +401,30 @@ extension HaesolPoint {
       if let existing = enemies[enemy.id] {
         item = existing
       } else {
-        let suffix =
-          [
-            "wolf": "Wolf", "scout": "Scout", "guard": "Guard", "mage": "Mage", "elite": "Elite",
-            "boss": "Boss",
+        if let species = enemy.species {
+          item = FieldActor(texture: tile(species.sheet, species.tile), frames: [],
+            height: enemy.radius * 3.1 + 10, accent: enemy.major ? gold : nil,
+            hero: false, stepOffset: enemy.phase, gait: species.gait)
+          world.addChild(item.node)
+        } else {
+          let suffix = [
+            "wolf": "Wolf", "scout": "Scout", "guard": "Guard", "mage": "Mage",
+            "elite": "Elite", "boss": "Boss",
           ][enemy.kind] ?? "Wolf"
-        item = addActor("HSEnemy" + suffix, height: enemy.radius * 2.75 + 9,
-                        stepOffset: Double(enemy.id % 13) / 13)
+          item = addActor("HSEnemy" + suffix, height: enemy.radius * 2.75 + 9,
+                          stepOffset: Double(enemy.id % 13) / 13)
+        }
         enemies[enemy.id] = item
       }
       // 왼쪽을 보는 원화다. 측면 부대와 유인된 적도 실제 움직임을 향해 걸어야 한다.
       let facing = enemy.warningTarget.map { enemy.position.x - $0.x }
         ?? previousX.map { Double($0) - enemy.position.x } ?? (enemy.position.x - run.player.x)
-      item.place(
-        enemy.position.arenaPoint, facing: facing,
-        time: run.elapsed + Double(enemy.id % 11),
-        stepping: !reduced && enemy.warningTarget == nil)
+      if advanced || previousX == nil || reduced {
+        item.place(
+          enemy.position.arenaPoint, facing: facing,
+          time: run.elapsed + Double(enemy.id % 11),
+          stepping: !reduced && enemy.warningTarget == nil, reduced: reduced)
+      }
       if enemy.embedded > 0 {
         piercedEnemies.insert(enemy.id)
         let rack = lodgedKnives[enemy.id] ?? SKNode()
@@ -367,7 +447,9 @@ extension HaesolPoint {
         }
       }
       item.recoil(enemyHits[enemy.id], reduced: reduced)
-      item.health(enemy.maxHP > 0 ? enemy.hp / enemy.maxHP : 0)
+      let show = enemy.major || bars == 0 || (bars == 1 && run.elapsed - (enemy.hitAt ?? -5) < 0.85)
+      let color: UIColor = enemy.kind == "elite" ? .systemPurple : enemy.major ? .systemOrange : .systemRed
+      item.health(enemy.maxHP > 0 ? enemy.hp / enemy.maxHP : 0, visible: show, color: color)
     }
     for id in enemies.keys.filter({ !visibleEnemies.contains($0) }) {
       enemies.removeValue(forKey: id)?.node.removeFromParent()
@@ -404,6 +486,16 @@ extension HaesolPoint {
       supplyNode?.removeFromParent()
       supplyNode = nil
     }
+    while prizeNodes.count > run.prizes.count { prizeNodes.removeLast().removeFromParent() }
+    for (index, prize) in run.prizes.enumerated() {
+      if index == prizeNodes.count || prizeNodes[index].name != prize.kind.rawValue {
+        if index < prizeNodes.count { prizeNodes.remove(at: index).removeFromParent() }
+        let marker = makeSupplyMarker(prize.kind)
+        world.addChild(marker)
+        prizeNodes.insert(marker, at: index)
+      }
+      prizeNodes[index].position = prize.position.arenaPoint
+    }
     var liveEffects = Set<Int>()
     var visibleSparks = 0
     for event in run.effects.reversed() {
@@ -437,6 +529,7 @@ extension HaesolPoint {
         world.addChild(node)
         // 해오름은 지형과 불벽의 깊이를 이 기준(4000)에서 계산한다.
         switch event.kind {
+        case "dangerZone": node.zPosition = 4025
         case "quakeBed", "lionClash", "spiralBurn", "snare": node.zPosition = 10
         case "ripple" where event.flame == true: node.zPosition = 24
         case "allyArrow","allyMage","allyShield","allyHeal": node.zPosition = 26
@@ -454,6 +547,9 @@ extension HaesolPoint {
           combat.updatePath(from:event.from,to:effectTarget)
         }
         combat.sample(progress: progress, reduced: reduced)
+        if !["slam","mark","solarDrop","shot"].contains(event.kind) {
+          node.alpha = event.kind.hasPrefix("ally") ? allyOpacity : effectOpacity
+        }
         continue
       }
       if event.kind == "knife" {
@@ -461,7 +557,7 @@ extension HaesolPoint {
           node.isHidden = false
           node.position = pose.point.arenaPoint
           node.zRotation = -pose.heading
-          node.alpha = 1
+          node.alpha = effectOpacity
         } else {
           node.isHidden = true
         }
@@ -470,6 +566,13 @@ extension HaesolPoint {
       if let sunrise = node as? HaesolSunriseVisual {
         sunrise.sample(progress: progress, reduced: reduced)
         continue
+      }
+      if event.kind == "dangerZone" {
+        node.alpha = reduced ? 0.9 : 0.56 + 0.44 * progress
+        continue
+      }
+      if !reduced && ["frost","eruption","relicDrop","revive","bossArrival","eliteArrival"].contains(event.kind) {
+        node.setScale(0.45 + 0.65 * min(1, progress * 3))
       }
       node.alpha = min(1, (1 - progress) * 2.2)
       if ["resonance", "level", "awakening"]
@@ -480,11 +583,70 @@ extension HaesolPoint {
     }
     Self.removeMissing(&effects, keeping: liveEffects)
   }
-  private static func removeMissing<T: SKNode>(_ nodes: inout [Int: T], keeping ids: Set<Int>) {
+  private static func removeMissing<Key: Hashable, T: SKNode>(_ nodes: inout [Key: T], keeping ids: Set<Key>) {
     for id in nodes.keys.filter({ !ids.contains($0) }) {
       nodes.removeValue(forKey: id)?.removeFromParent()
     }
   }
+  private func updateGuidance(_ run: HaesolBattle, halfX: CGFloat, halfY: CGFloat) {
+    var live = Set<String>()
+    var slots: [CGPoint] = []
+    func pin(_ key: String, _ target: HaesolPoint, _ title: String, always: Bool = false) {
+      let p = target.arenaPoint
+      let dx = p.x - camera.position.x, dy = p.y - camera.position.y
+      let inside = abs(dx) < halfX - 20 && abs(dy) < halfY - 20
+      if inside && !always { return }
+      let reach = min((halfX - 56)/max(abs(dx),1),(halfY - (dy > 0 ? 92 : 34))/max(abs(dy),1))
+      let location = inside ? CGPoint(x:p.x,y:p.y+64) :
+        CGPoint(x:camera.position.x + dx*reach,y:camera.position.y + dy*reach)
+      if slots.contains(where: { abs($0.x-location.x)<74 && abs($0.y-location.y)<21 }) { return }
+      slots.append(location)
+      live.insert(key)
+      let holder = indicators[key] ?? SKNode()
+      if holder.parent == nil {
+        let arrow = SKSpriteNode(color:.clear,size:.zero)
+        let triangle = Self.polygon([CGPoint(x:6,y:0),CGPoint(x:-4,y:5),CGPoint(x:-4,y:-5)],color:gold)
+        arrow.addChild(triangle)
+        holder.addChild(arrow)
+        holder.addChild(supplyLabel(title,size:12))
+        holder.zPosition = 4035
+        world.addChild(holder)
+        indicators[key] = holder
+      }
+      holder.position = location
+      let arrow = holder.children[0]
+      arrow.position.y = inside ? -12 : 13
+      arrow.zRotation = inside ? -.pi/2 : atan2(dy,dx)
+    }
+    if let boss = run.enemies.first(where:{ $0.kind == "boss" || $0.kind == "midboss" }) {
+      pin("boss",boss.position,"보스")
+    }
+    if let id = run.tactics?.bountyID,let target = run.enemies.first(where:{ $0.id == id }) {
+      pin("bounty",target.position,"현상금",always:true)
+    }
+    if let site = run.tactics?.landmark {
+      if landmark?.name != site.kind {
+        landmark?.removeFromParent()
+        let tileID = ["curse":9,"rift":15,"heal":2,"freeze":13,"fury":10][site.kind] ?? 12
+        let icon = SKSpriteNode(texture:tile(7,tileID))
+        icon.name = site.kind
+        icon.size = CGSize(width:54,height:54)
+        icon.zPosition = 3010
+        let title = supplyLabel(site.label,size:12)
+        title.position.y = -33
+        icon.addChild(title)
+        world.addChild(icon)
+        landmark = icon
+      }
+      landmark?.position = site.point.arenaPoint
+      pin(site.kind,site.point,site.label)
+    } else { landmark?.removeFromParent(); landmark = nil }
+    for item in run.prizes + [run.fieldSupply].compactMap({ $0 }) where [.stone,.vault,.revive,.chest,.heal].contains(item.kind) {
+      pin(item.kind.rawValue,item.position,item.kind.title)
+    }
+    Self.removeMissing(&indicators,keeping:live)
+  }
+
   private func supplyLabel(_ text: String, size: CGFloat) -> SKLabelNode {
     let label = SKLabelNode(fontNamed: "AppleSDGothicNeo-Bold")
     label.attributedText = NSAttributedString(string: text, attributes: [
@@ -495,42 +657,11 @@ extension HaesolPoint {
     return label
   }
   private func makeSupplyMarker(_ kind: HaesolFieldSupply.Kind) -> SKNode {
-    let magnet = kind == .magnet
-    let tint = magnet ? ice : gold
-    let badge = SKShapeNode(circleOfRadius: 17)
+    let badge = SKSpriteNode(texture: tile(7, kind.tile))
     badge.name = kind.rawValue
+    badge.size = CGSize(width: 39, height: 39)
     badge.zPosition = 3000
-    badge.fillColor = UIColor(white: 0.08, alpha: 0.90)
-    badge.strokeColor = tint
-    badge.lineWidth = 2
-    if magnet {
-      let path = CGMutablePath()
-      path.move(to: CGPoint(x: -7, y: 8))
-      path.addLine(to: CGPoint(x: -7, y: -1))
-      path.addQuadCurve(to: CGPoint(x: 0, y: -9), control: CGPoint(x: -7, y: -9))
-      path.addQuadCurve(to: CGPoint(x: 7, y: -1), control: CGPoint(x: 7, y: -9))
-      path.addLine(to: CGPoint(x: 7, y: 8))
-      let horseshoe = SKShapeNode(path: path)
-      horseshoe.lineWidth = 5
-      horseshoe.strokeColor = tint
-      badge.addChild(horseshoe)
-      for x in [-7.0, 7.0] {
-        let tip = SKSpriteNode(color: .white, size: CGSize(width: 5, height: 4))
-        tip.position = CGPoint(x: x, y: 6)
-        badge.addChild(tip)
-      }
-    } else {
-      let chest = SKShapeNode(rectOf: CGSize(width: 21, height: 15), cornerRadius: 3)
-      chest.fillColor = UIColor.brown
-      chest.strokeColor = tint
-      chest.lineWidth = 2
-      badge.addChild(chest)
-      let band = SKSpriteNode(color: tint, size: CGSize(width: 21, height: 2))
-      band.position.y = 1
-      badge.addChild(band)
-      badge.addChild(SKSpriteNode(color: .white, size: CGSize(width: 4, height: 5)))
-    }
-    let label = supplyLabel(magnet ? "자석" : "보물상자", size: 11)
+    let label = supplyLabel(kind.title, size: 11)
     label.position.y = -25
     badge.addChild(label)
     return badge
@@ -622,6 +753,23 @@ extension HaesolPoint {
     let r = max(4, event.radius)
     node.position = end
     switch event.kind {
+    case "dangerZone":
+      let zone = ring(r, ember, 3)
+      zone.fillColor = ember.withAlphaComponent(0.27)
+      node.addChild(zone)
+    case "frost", "eruption", "revive", "relicDrop", "bossArrival", "eliteArrival", "awakening":
+      let cell: Int
+      switch event.kind {
+      case "frost": cell = 13
+      case "eruption": cell = 14
+      case "bossArrival", "eliteArrival": cell = 15
+      default: cell = 12
+      }
+      let flare = SKSpriteNode(texture: tile(7, cell))
+      flare.size = CGSize(width: r * 2.1, height: r * 2.1)
+      flare.blendMode = .add
+      node.addChild(flare)
+      if !reduced { burst(on: node, count: 10, radius: r, color: cell == 13 ? ice : gold, seed: event.id) }
     case "fieldMagnet", "fieldChest":
       let magnet = event.kind == "fieldMagnet"
       node.addChild(ring(r, magnet ? ice : gold, 2))
@@ -631,18 +779,10 @@ extension HaesolPoint {
       node.addChild(label)
     case "sunBeam", "sun":
       return HaesolSunriseVisual(event: event, atlas: HaesolCombatSprites.flareAtlas, reduced: reduced)
-    case "level", "awakening":
-      let tint: UIColor
-      switch event.kind {
-      case "awakening", "level": tint = gold
-      default: tint = ice
-      }
-      node.addChild(ring(r, tint, 2.8))
-      node.addChild(ring(r * 0.87, tint.withAlphaComponent(0.65), 1.2))
-      if event.kind == "awakening" {
-        burst(on: node, count: 6, radius: r, color: tint, seed: event.id)
-      }
-    case "eliteArrival", "bossArrival", "shutter":
+    case "level":
+      node.addChild(ring(r, gold, 2.8))
+      node.addChild(ring(r * 0.87, gold, 1.2))
+    case "shutter":
       burst(on: node, count: reduced ? 4 : 9, radius: r, color: ember, seed: event.id)
       node.addChild(ring(r, ember, 2))
     case "escort":
@@ -669,7 +809,18 @@ extension HaesolPoint {
   private var facingScale: CGFloat = 1
   private var motion: HaesolActorMotion
   private let cycle: Double
-  init(texture: SKTexture, frames: [SKTexture], height: CGFloat, accent: UIColor?, hero: Bool, stepOffset: Double) {
+  private let gait: HaesolGait?
+  private var stride: Double
+  private var poseIndex: Int?
+  private var lift: CGFloat = 0
+  private static let poses: [[SKWarpGeometryGrid]] = HaesolGait.allCases.map { gait in
+    (0..<12).map { frame in
+      SKWarpGeometryGrid(columns: 8, rows: 5, destinationPositions: gait.vertices(frame: frame))
+    }
+  }
+  init(texture: SKTexture, frames: [SKTexture], height: CGFloat, accent: UIColor?, hero: Bool, stepOffset: Double, gait: HaesolGait? = nil) {
+    self.gait = gait
+    stride = stepOffset
     self.height = height
     self.frames = frames
     idleTexture = texture
@@ -689,15 +840,33 @@ extension HaesolPoint {
     display(nil)
   }
   func place(_ point: CGPoint, facing: CGFloat, time: Double, stepping: Bool, reduced: Bool = false) {
+    let distance = hypot(point.x - node.position.x, point.y - node.position.y)
     node.position = point
     node.zPosition = 100 - point.y
     if abs(facing) > 0.04 { facingScale = facing > 0 ? 1 : -1 }
+    if let gait {
+      figure.xScale = facingScale
+      if stepping && !reduced && distance > 0.01 && distance < 90 {
+        stride = (stride + Double(distance) / gait.stride * 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+        let frame = Int(stride * 6 / .pi) % 12
+        if poseIndex != frame {
+          figure.warpGeometry = Self.poses[gait.rawValue][frame]
+          poseIndex = frame
+        }
+        lift = height * gait.lift(phase: stride)
+      } else if poseIndex != nil {
+        figure.warpGeometry = nil
+        poseIndex = nil
+        lift = 0
+      }
+      return
+    }
     motion.moved(to: HaesolPoint(x: point.x, y: point.y), time: time, cycle: cycle, stepping: stepping)
     display(motion.frame(at: time, reduced: reduced))
   }
   func recoil(_ hit: HaesolHit?, reduced: Bool) {
     let amount = HaesolActorMotion.recoil(hit, reduced: reduced)
-    figure.position = CGPoint(x: 5 * amount, y: 2 * abs(amount))
+    figure.position = CGPoint(x: 5 * amount, y: lift + 2 * abs(amount))
     figure.zRotation = -0.11 * amount
   }
   func supportPose(_ role: HaesolCompanion, action: HaesolHit?, reduced: Bool) {
@@ -736,7 +905,9 @@ extension HaesolPoint {
       figure.anchorPoint = CGPoint(x: 0.5, y: 0.025)
     }
   }
-  func health(_ fraction: Double) {
+  func health(_ fraction: Double, visible: Bool, color: UIColor) {
+    healthBar?.parent?.isHidden = !visible
+    guard visible else { return }
     if healthBar == nil {
       let width = min(56, max(18, height * 0.48))
       let back = SKSpriteNode(
@@ -754,6 +925,7 @@ extension HaesolPoint {
       healthBar = fill
     }
     let remaining = CGFloat(max(0, min(1, fraction)))
+    healthBar?.color = color
     if let healthBar, healthBar.xScale != remaining { healthBar.xScale = remaining }
   }
 }

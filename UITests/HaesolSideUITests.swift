@@ -146,6 +146,10 @@ final class HaesolSideUITests: XCTestCase {
                                  app.buttons["haesol.retry"].frame.minX + 1)
         XCTAssertTrue(app.descendants(matching: .any)["haesol.receipt.coins"].firstMatch.exists)
         app.buttons["haesol.retry"].tap()
+        XCTAssertTrue(app.buttons["haesol.pause"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["haesol.speaker"].exists)
+        withdraw(app)
+        app.buttons["haesol.retry.brief"].tap()
         XCTAssertTrue(app.staticTexts["haesol.speaker"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["haesol.speaker"].label.isEmpty)
         deploy(app)
@@ -281,6 +285,12 @@ final class HaesolSideUITests: XCTestCase {
         shot.name = "해솔 첫 출격"; shot.lifetime = .keepAlways; add(shot)
         pause.tap()
         XCTAssertTrue(app.buttons["haesol.saveExit"].waitForExistence(timeout: 3))
+        for key in ["level", "active", "passive"] {
+            XCTAssertTrue(app.staticTexts["haesol.stats." + key].exists)
+        }
+        let rank = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "haesol.stats.rank.")).firstMatch
+        XCTAssertTrue(rank.exists)
+        XCTAssertTrue(rank.label.contains("/6"))
         capture("일시정지")
         app.buttons["haesol.saveExit"].tap()
         XCTAssertTrue(app.buttons["activity.haesol.enter"].waitForExistence(timeout: 5))
@@ -295,15 +305,20 @@ final class HaesolSideUITests: XCTestCase {
         let app = launchCamp(["--ui-testing-haesol-cards"], readPrologue: false)
         let resume = app.buttons["haesol.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 8))
-        app.buttons["소리와 진동"].tap()
+        app.buttons["외전 설정"].tap()
         let done = app.buttons["완료"]
         XCTAssertTrue(done.waitForExistence(timeout: 4))
-        capture("소리와 진동")
+        capture("외전 설정")
         done.tap()
         resume.tap()
         let card = app.buttons["haesol.card.draw"]
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         XCTAssertTrue(card.isHittable)
+        app.buttons["haesol.pause"].tap()
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["haesol.stats.level"].exists)
+        resume.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
         capture("전투 성장 카드")
         card.tap()
         XCTAssertFalse(card.exists)
