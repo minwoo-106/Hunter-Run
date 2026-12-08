@@ -54,6 +54,13 @@ import SpriteKit
   private static let supportAtlas = SKTexture(imageNamed: "HSPatrolSupport")
   static let shieldPose = SKTexture(imageNamed: "HSAllyWarriorAction")
   static let bowPose = SKTexture(imageNamed: "HSAllyArcherAction")
+  private static let radiantAtlas = SKTexture(imageNamed: "HSRadiantCut")
+  private static let radiantFrames: [SKTexture] = (0..<8).map { index in
+    let rect = CGRect(x: 0, y: CGFloat(7-index)/8, width: 1, height: 1.0/8)
+    let cell = SKTexture(rect: rect, in: radiantAtlas)
+    cell.filteringMode = .linear
+    return cell
+  }
   static let flareAtlas = SKTexture(imageNamed: "HSFlareAtlas")
   private static let arsenalFrames = fourFrameRows(in: arsenalAtlas, rows: 9)
   private static let pressureFrames = fourFrameRows(in: pressureAtlas, rows: 2)
@@ -76,10 +83,12 @@ import SpriteKit
   }
   static func preload(flame: Bool, support: Bool) {
     var textures = [atlas, solarAtlas, waveAtlas, forgeAtlas, signatureAtlas]
-    if flame { textures.append(contentsOf: [arsenalAtlas, pressureAtlas, beastsAtlas, fieldAtlas]) }
+    if flame { textures.append(contentsOf: [arsenalAtlas, pressureAtlas, beastsAtlas, fieldAtlas, radiantAtlas]) }
     if support { textures.append(contentsOf: [supportAtlas, shieldPose, bowPose]) }
     SKTexture.preload(textures, withCompletionHandler: {})
   }
+  // 실제로 발동한 기술만 한 번 분할한다. 12칸의 좌표계는 기존 네 칸짜리 행과 같다.
+  private static var sunFrames: [Int:[SKTexture]] = [:]
   static func texture(sheet: Int, frame: Int) -> SKTexture {
     if sheet < frames.count { return frames[sheet][frame] }
     if sheet < 17 { return solarFrames[sheet - frames.count] }
@@ -91,6 +100,13 @@ import SpriteKit
     if sheet < 46 { return beastsFrames[sheet-42][min(3,frame)] }
     if sheet < 48 { return fieldFrames[sheet-46][min(3,frame)] }
     if sheet < 50 { return sheet == 48 ? sunlight : crown }
+    if sheet == 58 { return radiantFrames[frame] }
+    if let art = HaesolSolarSheet(rawValue:sheet) {
+      if let cells = sunFrames[sheet] { return cells[frame] }
+      let cells = fourFrameRows(in:SKTexture(imageNamed:art.asset),rows:3).flatMap { $0 }
+      sunFrames[sheet] = cells
+      return cells[frame]
+    }
     return supportFrames[sheet-50][min(3,frame)]
   }
 }
@@ -109,7 +125,7 @@ import SpriteKit
   func updatePath(from:HaesolPoint,to:HaesolPoint) { animation.updatePath(from:from,to:to) }
 
   func sample(progress: Double, reduced: Bool) {
-    let stamps = animation.sample(progress: progress, reduced: reduced)
+    let stamps = animation.render(progress: progress, reduced: reduced)
     while layers.count < stamps.count {
       let sprite = SKSpriteNode()
       sprite.zPosition = CGFloat(layers.count) * 0.01
@@ -127,7 +143,10 @@ import SpriteKit
       sprite.position = CGPoint(x: stamp.x, y: -stamp.y)
       sprite.zRotation = -stamp.angle
       sprite.alpha = stamp.opacity
-      if stamp.whiteHeat == true {
+      if stamp.sheet >= HaesolSolarSheet.steel.rawValue {
+        sprite.blendMode = .add
+        sprite.colorBlendFactor = 0
+      } else if stamp.whiteHeat == true {
         sprite.blendMode = .add
         sprite.color = .white
         sprite.colorBlendFactor = 0.58

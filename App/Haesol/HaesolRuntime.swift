@@ -247,9 +247,9 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             screen = .battle; steering = .zero; aiming = nil; nextSave = 8; nextHUD = 0
         }
     }
-    func tick(_ delta: Double) {
+    func tick(_ delta: Double, viewport: HaesolViewport) {
         guard active, screen == .battle, archive.battle?.paused == false, archive.battle?.cards.isEmpty == true else { return }
-        let events = archive.battle?.advance(seconds: delta, moveX: Double(steering.dx), moveY: Double(steering.dy)) ?? []
+        let events = archive.battle?.advance(seconds: delta, moveX: Double(steering.dx), moveY: Double(steering.dy), viewport: viewport) ?? []
         play(events)
         guard let run = archive.battle else { return }
         if run.outcome != "playing" { settle(won: run.outcome == "won"); return }

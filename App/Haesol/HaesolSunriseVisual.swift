@@ -12,6 +12,7 @@ import UIKit
   private let front = SKSpriteNode()
   private let scorch = SKSpriteNode()
   private let pressure = SKSpriteNode()
+  private let ignition = SKSpriteNode()
   private let sphere = SKSpriteNode()
   private let flash = SKSpriteNode()
   private let groundGlow = SKSpriteNode()
@@ -99,6 +100,12 @@ import UIKit
       height: 1.69,
       color: UIColor(red: 1, green: 0.86, blue: 0.57, alpha: 1), depth: groundLayer + 2)
     pressure.colorBlendFactor = 0.83
+    if !reduced {
+      ignition.size = CGSize(width:radius*0.86,height:radius*0.86*5/6)
+      ignition.zPosition = groundLayer + 3
+      ignition.blendMode = .add
+      addChild(ignition)
+    }
     scorch.texture = tile(CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5))
     scorch.size = CGSize(width: radius * 2.03, height: radius * 1.75)
     scorch.zPosition = groundLayer + 1
@@ -221,19 +228,6 @@ import UIKit
       Plume(sprite: node, dx: dx, depth: depth, rise: rise, onset: onset, spin: spin, dust: dust))
   }
 
-  static func framing(windup: HaesolHit?, impact: HaesolHit?, reduced: Bool) -> Double {
-    guard !reduced else { return 0 }
-    let x: Double
-    if let impact {
-      x = min(1, max(0, impact.remaining / 0.80))
-    } else if let windup {
-      x = min(1, max(0, 1 - windup.remaining / windup.lifetime))
-    } else {
-      return 0
-    }
-    return x * x * (3 - 2 * x)
-  }
-
   private func smooth(_ value: Double) -> Double {
     let t = max(0, min(1, value))
     return t * t * (3 - 2 * t)
@@ -248,6 +242,11 @@ import UIKit
       return
     }
     let seconds = p * lifetime
+    ignition.isHidden = reduced || seconds >= 0.62
+    if !ignition.isHidden {
+      ignition.texture = HaesolCombatSprites.texture(sheet:HaesolSolarSheet.dawn.rawValue,frame:min(11,Int(seconds*12/0.62)))
+      ignition.alpha = 0.83 * (1 - smooth((seconds-0.39)/0.23))
+    }
     // 첫 충격은 바닥을 얕게 훑고, 뒤이어 높은 불벽이 차오른다.
     let frontT = min(1, seconds / 0.30)
     pressure.setScale(reduced ? 1 : 0.10 + 0.90 * (1 - pow(1 - frontT, 2)))

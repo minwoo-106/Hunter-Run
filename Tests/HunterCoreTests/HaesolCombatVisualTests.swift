@@ -73,8 +73,8 @@ final class HaesolCombatVisualTests: XCTestCase {
     XCTAssertEqual(late.y, 100)
     let novice = try XCTUnwrap(visual("draw"))
     let trained = try XCTUnwrap(visual("draw", rank: 4))
-    XCTAssertEqual(novice.sample(progress: 0.5, reduced: false).count, 1)
-    XCTAssertEqual(trained.sample(progress: 0.5, reduced: false).count, 2)
+    XCTAssertEqual(novice.sample(progress: 0.5, reduced: false).count, 2)
+    XCTAssertEqual(trained.sample(progress: 0.5, reduced: false).count, 4)
     XCTAssertEqual(trained.sample(progress: 0.5, reduced: true).count, 1)
   }
 
@@ -86,17 +86,81 @@ final class HaesolCombatVisualTests: XCTestCase {
       let visual = try XCTUnwrap(HaesolCombatVisual(event:e, technique: .init(event:"draw",skills:["draw":4],awakenings:[:])))
       let stamps = visual.sample(progress:0.54,reduced:false)
       let first = try XCTUnwrap(stamps.first)
-      XCTAssertEqual(first.sheet, flame ? 17 : 19)
+      XCTAssertEqual(first.sheet, flame ? 31 : 19)
       XCTAssertEqual(first.width,175)
       // 순수 검술의 날 중심은 그대로이며, 투명 원화 여백은 더 넓게 그린다.
-      XCTAssertEqual(first.height,flame ? 32 : 60.8,accuracy:0.0001)
-      XCTAssertEqual(first.x,87.5)
+      XCTAssertEqual(first.height,flame ? 81.6*0.57 : 99.2*0.41,accuracy:0.0001)
+      XCTAssertEqual(first.x,175*(0.5+0.045*(0.54-0.42)/0.58),accuracy:0.0001)
       XCTAssertTrue(stamps.allSatisfy { flame || [1,19].contains($0.sheet) })
     }
-    let cases = [("sunset",18),("knifeImpact",20),("solarReturn",21),("prismReturn",22)]
+    let cases = [("sunset",18),("knifeImpact",1),("solarReturn",21),("prismReturn",22)]
     for (kind,sheet) in cases {
       let visual = try XCTUnwrap(visual(kind))
       XCTAssertEqual(visual.sample(progress:0.55,reduced:true).first?.sheet, sheet)
+    }
+  }
+
+  func testPadStaysInsideLeftCornerAndQuicklyReverses() {
+    for size in [CGSize(width:268,height:240), CGSize(width:226,height:195)] {
+      let pad = HaesolThumbPad(size:size)
+      let home = pad.center(for:nil)
+      let from = CGPoint(x:10,y:80)
+      XCTAssertEqual(pad.track(from:from,to:from).knob,.zero)
+      for x in [-800.0,10,888] {
+        for y in [-400.0,80,400] {
+          let move = pad.track(from:from,to:CGPoint(x:x,y:y))
+          let pos = pad.center(for:move.reference)
+          XCTAssertLessThanOrEqual(abs(pos.x-home.x),30.001)
+          XCTAssertLessThanOrEqual(abs(pos.y-home.y),24.001)
+          XCTAssertLessThanOrEqual(hypot(move.axis.x,move.axis.y),1.00001)
+          XCTAssertLessThanOrEqual(hypot(move.knob.width,move.knob.height),pad.travel+0.001)
+          XCTAssertGreaterThanOrEqual(min(pos.x,pos.y),pad.diameter/2)
+          XCTAssertGreaterThanOrEqual(min(size.width-pos.x,size.height-pos.y),pad.diameter/2)
+        }
+      }
+      let right = pad.track(from:from,to:CGPoint(x:880,y:80))
+      XCTAssertEqual(right.axis.x,1,accuracy:0.001)
+      XCTAssertLessThan(pad.track(from:right.reference,to:CGPoint(x:800,y:80)).axis.x,0)
+    }
+  }
+
+  func testImpactNeverUsesTheRectangularGroundTile() throws {
+    for kind in ["knifeImpact","duel","pursuit"] {
+      let fx = try XCTUnwrap(visual(kind))
+      for step in 0..<60 {
+        let stamps = fx.sample(progress:Double(step)/60,reduced:false)
+        XCTAssertFalse(stamps.contains { $0.sheet == 20 })
+        if kind == "knifeImpact" {
+          XCTAssertEqual(stamps.count,3)
+          XCTAssertTrue(stamps.allSatisfy { [1,15].contains($0.sheet) })
+        }
+      }
+    }
+  }
+
+  func testDrawFlashesAtHiltThenPassesOnceWithoutSwingOrStretch() throws {
+    let cut = try XCTUnwrap(visual("draw",rank:6))
+    let glint = cut.sample(progress:0.1,reduced:false)
+    XCTAssertTrue(glint.allSatisfy { $0.sheet == 1 && $0.x < 32 })
+    let hit = try XCTUnwrap(cut.sample(progress:0.42,reduced:false).first)
+    let tail = try XCTUnwrap(cut.sample(progress:0.9,reduced:false).first)
+    var lastX = 0.0
+    for step in 9..<60 {
+      let frames = cut.sample(progress:Double(step)/60,reduced:false)
+      let blade = try XCTUnwrap(frames.first)
+      XCTAssertEqual(blade.width,hit.width,accuracy:0.0001)
+      XCTAssertEqual(blade.height,hit.height,accuracy:0.0001)
+      XCTAssertEqual(blade.angle,hit.angle,accuracy:0.0001)
+      XCTAssertGreaterThanOrEqual(blade.x,lastX)
+      lastX = blade.x
+    }
+    XCTAssertGreaterThan(cut.sample(progress:0.42,reduced:false)[1].x,120)
+    XCTAssertLessThan(tail.opacity,hit.opacity)
+    for flame in [false,true] {
+      let blades = HaesolKnifeFlight.layers(rank:6,flame:flame,reduced:false)
+      XCTAssertLessThanOrEqual(blades.count,5)
+      XCTAssertTrue(blades.allSatisfy { flame || [1,14,19].contains($0.sheet) })
+      XCTAssertEqual(HaesolKnifeFlight.layers(rank:6,flame:flame,reduced:true).count,1)
     }
   }
 

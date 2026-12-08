@@ -185,7 +185,19 @@ final class HaesolArsenalVisualTests: XCTestCase {
     }
     let novice = try lens("sunpin",30)
     let veteran = try lens("sunpin",90)
-    XCTAssertEqual(novice.width,60)
+    XCTAssertEqual(novice.width,90)
+    XCTAssertGreaterThan(veteran.height,190)
+    for rank in 1...4 {
+      let r = Double(30+20*(rank-1))
+      let marks = try visual("mark",to:target,radius:r).sample(progress:0.5,reduced:false)
+      XCTAssertEqual(marks.first?.width,2*r)
+      let aim = try lens("mark",r)
+      let impact = try lens("sunpin",r)
+      XCTAssertEqual(aim.width,impact.width)
+      XCTAssertEqual(aim.height,impact.height)
+      XCTAssertEqual(impact.x-sin(impact.angle)*impact.height*0.40,target.x,accuracy:0.001)
+      XCTAssertEqual(impact.y+cos(impact.angle)*impact.height*0.40,target.y,accuracy:0.001)
+    }
     XCTAssertEqual(veteran.width,novice.width*3)
     for kind in ["lanceFall","sunLance"] {
       let layers = try visual(kind,to:target,radius:171).sample(progress:0.5,reduced:false)
@@ -195,6 +207,39 @@ final class HaesolArsenalVisualTests: XCTestCase {
       XCTAssertEqual(crown.y,target.y)
       XCTAssertFalse(layers.contains { $0.sheet == 38 })
       XCTAssertTrue(layers.filter { $0.sheet == 48 }.allSatisfy { $0.x == target.x && $0.angle == 0 })
+    }
+  }
+  func testSolarAtlasPlaybackFollowsCombatTimeAndKeepsReducedMode() throws {
+    let cases: [(String,HaesolSolarSheet)] = [
+      ("draw",.ember),("echo",.ember),("orbit",.vortex),("ripple",.field),("knifeImpact",.flare),
+      ("wispBolt",.tail),("splitKnife",.tail),("lionCharge",.tail),("lionFlank",.tail),("lionRoar",.rift),
+      ("crescent",.orb),("solarReturn",.orb),("worldRoll",.orb),("crosswind",.jet),("thread",.knot),
+      ("lure",.knot),("wispImpact",.flare),("snare",.flare),("smash",.rift),("quake",.rift),
+      ("mark",.charge),("lanceFall",.charge),("sunpin",.focus),("sunLance",.focus),
+      ("solarDrop",.tail),("sunset",.flare),("prismReturn",.shard)
+    ]
+    for (kind,art) in cases {
+      let v = try visual(kind,to:origin.offset(176,35),radius:48)
+      for i in 0..<12 {
+        let p = Double(i)/12
+        let layers = v.render(progress:p,reduced:false)
+        XCTAssertTrue(layers.contains{$0.sheet == art.rawValue},kind)
+        for s in layers where s.sheet >= 59 {
+          XCTAssertTrue((0..<12).contains(s.frame) && s.width > 0 && s.height > 0,kind)
+          XCTAssertTrue(s.x.isFinite && s.y.isFinite && s.angle.isFinite,kind)
+        }
+        XCTAssertTrue(v.render(progress:p,reduced:true).allSatisfy{$0.sheet < 59},kind)
+      }
+      XCTAssertTrue(v.render(progress:1,reduced:false).isEmpty)
+    }
+    XCTAssertEqual(HaesolSolarSheet.iceTail.asset,"HSSunIceTail")
+    for radius in [30.0,90,130,171] {
+      for kind in ["mark","sunpin","sunLance"] {
+        let v = try visual(kind,radius:radius)
+        let s = try XCTUnwrap(v.render(progress:0.25,reduced:false).first)
+        XCTAssertEqual(s.y+s.height*61/320,origin.y,accuracy:0.001)
+        XCTAssertEqual(s.width*132/352,radius,accuracy:0.001)
+      }
     }
   }
 }

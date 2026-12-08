@@ -24,14 +24,14 @@ import SwiftUI
                                 .blur(radius:5).allowsHitTesting(false)
                         }
                         joystick
-                            .frame(width: g.size.width * 0.5, height: g.size.height)
+                            .frame(width: min(268, g.size.width * 0.40), height: min(240, g.size.height * 0.70))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         VStack {
                             status(battle)
                             Spacer()
                             HStack(alignment: .bottom) {
                                 if battle.elapsed < 12 {
-                                    Text(battle.elapsed < 6 ? "화면 왼쪽을 누르고 끌어 이동하세요" : "푸른 결정은 경험치, 금화는 훈련 수당이에요")
+                                    Text(battle.elapsed < 6 ? "왼쪽 아래를 누르고 끌어 이동하세요" : "푸른 결정은 경험치, 금화는 훈련 수당이에요")
                                         .font(.caption.bold()).padding(8).background(.black.opacity(0.72), in: Capsule())
                                         .frame(maxWidth: .infinity, alignment: .center).allowsHitTesting(false)
                                 }
@@ -136,9 +136,8 @@ import SwiftUI
 
     private var joystick: some View {
         GeometryReader { region in
-            let diameter = min(144, max(112, region.size.height * 0.60))
-            let travel = diameter * 0.31
-            let origin = stickOrigin ?? .zero
+            let pad = HaesolThumbPad(size: region.size)
+            let diameter = pad.diameter
             ZStack(alignment: .topLeading) {
                 Color.clear
                 ZStack {
@@ -147,28 +146,22 @@ import SwiftUI
                     Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
                         .font(.title3).foregroundStyle(.white.opacity(0.36))
                     Circle().fill(.white.opacity(dragging ? 0.84 : 0.62))
-                        .frame(width: diameter * 0.35, height: diameter * 0.35).offset(stick)
+                        .frame(width: diameter * 0.39, height: diameter * 0.39).offset(stick)
                 }.frame(width: diameter, height: diameter)
-                    .position(origin)
-                    .opacity(stickOrigin == nil ? 0 : 1)
+                    .position(pad.center(for: stickOrigin))
+                    .opacity(stickOrigin == nil ? 0.64 : 1)
                     .allowsHitTesting(false)
             }.contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
-                        // 손가락이 반경을 넘으면 받침도 따라가서 즉시 반대 방향으로 틀 수 있다.
-                        let base = stickOrigin ?? value.startLocation
-                        let dx = value.location.x - base.x, dy = value.location.y - base.y
-                        let length = hypot(dx, dy)
-                        let excess = max(0, length - travel) / max(1, length)
-                        stickOrigin = CGPoint(x: base.x + dx * excess, y: base.y + dy * excess)
-                        let fraction = min(1, max(0, (length - 5) / (travel - 5)))
-                        let scale = fraction / max(1, length)
-                        stick = CGSize(width: dx * scale * travel, height: dy * scale * travel)
-                        runtime.steering = CGVector(dx: dx * scale, dy: dy * scale)
+                        let input = pad.track(from: stickOrigin ?? value.startLocation, to: value.location)
+                        stickOrigin = input.reference
+                        stick = input.knob
+                        runtime.steering = CGVector(dx: input.axis.x, dy: input.axis.y)
                     }.onEnded { _ in stopMoving() })
         }.accessibilityElement(children: .ignore)
-            .accessibilityLabel("이동 조이스틱").accessibilityHint("화면 왼쪽 어디서든 원하는 방향으로 끌어 이동")
+            .accessibilityLabel("이동 조이스틱").accessibilityHint("왼쪽 아래에서 원하는 방향으로 끌어 이동")
             .accessibilityIdentifier("haesol.joystick")
     }
 

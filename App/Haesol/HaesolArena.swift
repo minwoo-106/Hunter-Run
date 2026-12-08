@@ -84,7 +84,8 @@ struct HaesolArena: UIViewRepresentable {
       }
       let dt = lastTick.map { min(0.1, max(0, clock.timestamp - $0)) } ?? 0
       lastTick = clock.timestamp
-      runtime.tick(dt)
+      guard view.bounds.width > 1, view.bounds.height > 1 else { return }
+      runtime.tick(dt, viewport: field.viewport(view.bounds.size, reduced: reduced))
       guard let run = runtime.battle else {
         suspend()
         return
@@ -294,25 +295,21 @@ extension HaesolPoint {
     world.addChild(item.node)
     return item
   }
+  func viewport(_ size: CGSize, reduced: Bool) -> HaesolViewport {
+    HaesolViewport(size: size, reduced: reduced, shake: shakeEnabled)
+  }
+
   func paint(_ run: HaesolBattle, in viewport: CGSize, reduced: Bool, aim: HaesolPoint?) {
     guard viewport.width > 1, viewport.height > 1 else { return }
     if run.stageID != stageID { setup(run) }
     if scene.size != viewport { scene.size = viewport }
     let sun = run.effects.last { $0.kind == "sun" }
     let windup = run.effects.last { $0.kind == "sunBeam" }
-    // 평소 배율에서 착탄점 쪽으로만 중심을 옮겨 불길이 화면 가장자리를 넘도록 한다.
-    let framing = HaesolSunriseVisual.framing(windup: windup, impact: sun, reduced: reduced)
-    let scale = 430 / viewport.height
-    camera.setScale(scale)
-    let halfX = min(run.worldWidth / 2, viewport.width * scale / 2)
-    let halfY = min(run.worldHeight / 2, viewport.height * scale / 2)
-    let target = (sun ?? windup)?.to ?? run.player
-    let focusX = run.player.x + (target.x - run.player.x) * 0.56 * framing
-    let focusY = run.player.y + (target.y - run.player.y) * 0.56 * framing
-    let shake = reduced || !shakeEnabled ? 0 : (sun.map { 3.5 * pow(max(0, 1 - ($0.lifetime - $0.remaining) / 0.22), 2) } ?? 0)
-    camera.position = CGPoint(
-      x: max(halfX, min(run.worldWidth - halfX, focusX)) + shake * sin(run.elapsed * 60),
-      y: -max(halfY, min(run.worldHeight - halfY, focusY)) + shake * cos(run.elapsed * 58))
+    let projection = self.viewport(viewport, reduced: reduced)
+    let visible = projection.bounds(in: run)
+    let halfX = visible.width / 2, halfY = visible.height / 2
+    camera.setScale(projection.scale)
+    camera.position = CGPoint(x: visible.midX, y: -visible.midY)
     shade.size = viewport
     let chargingShade = windup.map { (reduced ? 0.13 : 0.52) * sin((1 - $0.remaining / $0.lifetime) * 1.5) }
     let dispersingShade = sun.map { (reduced ? 0.08 : 0.27) * pow($0.remaining / $0.lifetime, 4) }
@@ -739,6 +736,15 @@ extension HaesolPoint {
     }
     if event.kind == "knife", let technique {
       let blade = SKNode()
+      if !reduced {
+        let art: HaesolSolarSheet = (event.flame ?? true) ? .tail : .iceTail
+        let wake = SKSpriteNode(texture:HaesolCombatSprites.texture(sheet:art.rawValue, frame:event.id % 12))
+        wake.size = CGSize(width:90 + 5 * CGFloat(technique.rank),height:34)
+        wake.anchorPoint = CGPoint(x:0.91,y:0.5)
+        wake.position.x = -14
+        wake.blendMode = .add
+        blade.addChild(wake)
+      }
       for layer in HaesolKnifeFlight.layers(rank:technique.rank,flame:event.flame ?? true,reduced:reduced) {
         let sprite = SKSpriteNode(texture:HaesolCombatSprites.texture(sheet:layer.sheet,frame:layer.frame))
         sprite.size = CGSize(width:layer.width,height:layer.height)

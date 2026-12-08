@@ -25,6 +25,66 @@ public struct HaesolPoint: Codable, Equatable {
   }
 }
 
+/// 실제 전장과 공격 판정이 공유하는 카메라 설정. 세이브에는 기기 크기를 남기지 않는다.
+public struct HaesolViewport {
+  public let scale: Double
+  let width: Double
+  let reduced, shake: Bool
+  public init(size: CGSize = CGSize(width: 844, height: 390), reduced: Bool = false, shake: Bool = true) {
+    scale = 430 / max(1, size.height)
+    width = max(1, size.width) * scale
+    self.reduced = reduced
+    self.shake = shake
+  }
+
+  public func bounds(in run: HaesolBattle) -> CGRect {
+    let halfX = min(run.worldWidth, width) / 2, halfY = min(run.worldHeight, 430) / 2
+    let sun = run.effects.last { $0.kind == "sun" }
+    let windup = run.effects.last { $0.kind == "sunBeam" }
+    let target = (sun ?? windup)?.to ?? run.player
+    var phase = 0.0
+    if !reduced {
+      if let sun { phase = sun.remaining / 0.80 }
+      else if let windup { phase = 1 - windup.remaining / windup.lifetime }
+    }
+    let t = min(1, max(0, phase)), weight = 0.56 * t * t * (3 - 2 * t)
+    let focusX = run.player.x + (target.x - run.player.x) * weight
+    let focusY = run.player.y + (target.y - run.player.y) * weight
+    let amplitude = reduced || !shake ? 0 : (sun.map { 3.5 * pow(max(0, 1 - ($0.lifetime - $0.remaining) / 0.22), 2) } ?? 0)
+    let x = max(halfX, min(run.worldWidth - halfX, focusX)) + amplitude * sin(run.elapsed * 60)
+    let y = max(halfY, min(run.worldHeight - halfY, focusY)) - amplitude * cos(run.elapsed * 58)
+    return CGRect(x: x-halfX, y: y-halfY, width: halfX*2, height: halfY*2)
+  }
+}
+
+struct HaesolRadiantCut {
+  let start, end: HaesolPoint
+  let halfWidth: Double
+  let bounds: CGRect
+
+  static func visible(_ p: HaesolPoint, in rect: CGRect) -> Bool {
+    p.x >= rect.minX && p.x <= rect.maxX && p.y >= rect.minY && p.y <= rect.maxY
+  }
+
+  init(through p: HaesolPoint, in rect: CGRect, rank: Int) {
+    bounds = rect
+    halfWidth = 10 + 2 * Double(rank)
+    let slope = tan(0.437)
+    // 좌상단이나 우하단에 몰린 표적은 반대 대각선을 써서 모서리 한 점으로 줄어들지 않게 한다.
+    let rising = min(p.x-rect.minX, (rect.maxY-p.y)/slope) + min(rect.maxX-p.x, (p.y-rect.minY)/slope)
+    let m = rising < min(rect.width, rect.height) * 0.5 ? slope : -slope
+    let left = max(rect.minX-p.x, ((m > 0 ? rect.minY : rect.maxY)-p.y)/m)
+    let right = min(rect.maxX-p.x, ((m > 0 ? rect.maxY : rect.minY)-p.y)/m)
+    start = p.offset(left, left*m)
+    end = p.offset(right, right*m)
+  }
+
+  func touches(_ enemy: HaesolEnemy) -> Bool {
+    Self.visible(enemy.position, in: bounds)
+      && enemy.position.distanceToLine(start,end) <= halfWidth + enemy.radius
+  }
+}
+
 public struct HaesolEnemy: Codable, Identifiable {
   public let id: Int
   public let kind: String
@@ -241,7 +301,7 @@ public struct HaesolBattle: Codable {
     "불붙은 검기가 앞쪽의 적을 한꺼번에 벱니다.", "발밑에서 솟은 불꽃이 한 바퀴 휘돌며 적을 덮칩니다.", "사거리 안의 가장 강한 적에게 칼을 던집니다.",
     "해솔 곁에서 불꽃 사자가 뛰쳐나가 앞을 가로막은 적을 차례로 덮칩니다.", "화염구가 적을 뚫고 돌아옵니다. 옆으로 움직이면 돌아오는 길이 바뀝니다.",
     "전방의 지면을 내리쳐 한 줄기 용암 균열을 냅니다.", "도깨비불이 적을 찾아 날아다니며 불씨를 쏩니다. 단계마다 한 마리씩 늘어납니다.",
-    "적 위에 태양 렌즈를 띄워 빛이 한 점에 모이는 순간 지면을 태웁니다.", "가까운 적을 베고, 마도탄이 날아오면 쳐낸 뒤 시전자를 맞힙니다.", "단계만큼 작은 태양들이 떨어지며 주변을 휩씁니다.",
+    "적 위에 태양 렌즈를 띄워 빛이 한 점에 모이는 순간 지면을 태웁니다.", "화면을 가로지르는 검광에 닿은 적을 모두 벱니다. 마도탄은 시전자에게 되돌립니다.", "단계만큼 작은 태양들이 떨어지며 주변을 휩씁니다.",
   ]
   public static let passiveIDs = ["afterimage", "focus", "resonance", "silk", "brace", "magnet"]
   private static let passiveNames = ["잔상 보법", "약점 간파", "공명석", "마력 실", "강철 호흡", "결정 공명"]
@@ -295,7 +355,7 @@ public struct HaesolBattle: Codable {
     .init("draw", "afterimage", "echo", "잔불 되베기", "첫 검기가 사라지기 전에 세 번 더 방향을 틀어 연달아 벱니다."),
     .init("orbit", "resonance", "ripple", "솟구치는 홍염", "해솔의 발밑에 넓은 불길이 깔립니다. 이동할 때도 발밑을 따라오며 범위 안의 적을 계속 태웁니다."),
     .init("knife", "focus", "pursuit", "심지 파열", "여러 비도가 서로 다른 궤적으로 퍼져 각자 지나간 적을 꿰뚫습니다."),
-    .init("knife", "silk", "thread", "불실 매듭", "비도가 꽂힌 적 주위에 불실을 걸어 움직임을 묶고, 묶인 적을 계속 태웁니다."),
+    .init("knife", "silk", "thread", "불실 매듭", "비도가 꽂힌 곳에서 가까운 적을 최대 일곱 마리까지 묶어 계속 태웁니다."),
     .init("stake", "silk", "triangle", "쌍사자 협공", "거대한 사자 둘이 양쪽 위에서 뛰어듭니다. 해솔이 서 있던 자리에서 교차해 반대편까지 적을 휩씁니다."),
     .init("stake", "resonance", "chain", "사자후", "해솔 곁에 선 사자가 포효해 전방의 적을 밀어냅니다."),
     .init("crescent", "afterimage", "crosswind", "화염방사", "땅에 고정된 마법진이 한 방향으로 불길을 내뿜어 적을 밀어냅니다."),
@@ -303,7 +363,7 @@ public struct HaesolBattle: Codable {
     .init("smash", "resonance", "quake", "지각 분출", "넓은 균열이 한 줄로 뻗고 2초 동안 지면에 남아 그 위를 지나는 적을 태웁니다."),
     .init("lure", "silk", "snare", "잿불 그물", "도깨비불 열 마리가 흩어져 커다란 그물로 적의 발을 묶습니다."),
     .init("sunpin", "resonance", "starfall", "햇살 소나기", "해솔 사방의 다섯 곳에 거대한 렌즈를 띄워 넓은 지면을 차례로 태웁니다. 빛이 겹친 자리의 적은 소나기에 두 번까지 맞습니다."),
-    .init("guardblade", "focus", "mirror", "프리즘 반격", "평소에는 한 적을 벱니다. 마도탄을 막는 순간 시전자를 향해 빛을 되쏘아 경로에 선 적까지 꿰뚫습니다."),
+    .init("guardblade", "focus", "mirror", "프리즘 반격", "검광에 닿은 화면 안의 적을 모두 벱니다. 마도탄을 막는 순간 시전자를 향해 빛을 되쏘아 경로에 선 적까지 꿰뚫습니다."),
     .init("sunset", "resonance", "corona", "일몰 붕괴", "거대 운석 열두 개가 여러 지점에 잇따라 떨어집니다."),
   ]
   public init(
@@ -436,7 +496,7 @@ extension HaesolBattle {
     return p
   }
   /// 백그라운드 경과 시간은 재생하지 않는다. 카드 및 일시정지 중에는 남은 프레임도 소비하지 않는다.
-  @discardableResult public mutating func advance(seconds: Double, moveX: Double, moveY: Double)
+  @discardableResult public mutating func advance(seconds: Double, moveX: Double, moveY: Double, viewport: HaesolViewport = .init())
     -> [HaesolHit]
   {
     guard !paused, cards.isEmpty, outcome == "playing", seconds.isFinite, seconds > 0 else {
@@ -450,7 +510,7 @@ extension HaesolBattle {
     let tick = 1.0 / 30
     while fixedTime + 1e-10 >= tick {
       fixedTime = max(0, fixedTime - tick)
-      step(tick, .init(x: x / norm, y: y / norm))
+      step(tick, .init(x: x / norm, y: y / norm), viewport)
       if outcome != "playing" || !cards.isEmpty {
         fixedTime = 0
         break
@@ -483,7 +543,7 @@ extension HaesolBattle {
         damage: 350 + Double(training) * 8, radius: blastRadius))
     return Array(effects.suffix(1))
   }
-  private mutating func step(_ dt: Double, _ input: HaesolPoint) {
+  private mutating func step(_ dt: Double, _ input: HaesolPoint, _ viewport: HaesolViewport) {
     elapsed = min(duration, elapsed + dt)
     for i in effects.indices {
       effects[i].remaining -= dt
@@ -516,7 +576,7 @@ extension HaesolBattle {
       effects.removeAll { effect in
         guard excess > 0 else { return false }
         switch effect.kind {
-        case "sun","sunBeam","ripple","lure","crosswind","worldRoll","quakeBed","lionCharge","lionFlank",
+        case "guardblade","sun","sunBeam","ripple","lure","crosswind","worldRoll","quakeBed","lionCharge","lionFlank",
              "lionRoar","thread","solarDrop","mark","lanceFall",
              "allyShield","allyArrow","allyMage","allyHeal","fieldMagnet","fieldChest",
              "dangerZone","bossArrival","eliteArrival","revive","relicDrop": return false
@@ -556,7 +616,7 @@ extension HaesolBattle {
     }
     damageSource = "orbit"
     updateOrbitAura()
-    fireSkills()
+    fireSkills(viewport)
     if stageID == 36 {
       // 각 통로를 순서대로 확보한다. 살아서 마지막 통로까지 버텨야 네 번째 신호가 넘어간다.
       let count = min(4, Int((elapsed + 0.00001) / (duration / 4)))
@@ -1173,7 +1233,7 @@ extension HaesolBattle {
     }.sorted {
       let left = $0.position.distance(to: anchor.position), right = $1.position.distance(to: anchor.position)
       return left == right ? $0.id < $1.id : left < right
-    }.prefix(4)
+    }.prefix(7)
     let duration = 1.24
     for target in candidates {
       guard let index = enemies.firstIndex(where: { $0.id == target.id }) else { continue }
@@ -1394,8 +1454,8 @@ extension HaesolBattle {
       let to = bound(bottom,margin:0) == bottom ? bottom : edgePoint(from:center,towards:bottom)
       let entryDelay = (halfLength-center.distance(to:from))/speed
       if entryDelay > 0.0001 {
-        delayed.append(.init(kind:"enterLionFlank",start:from,end:to,due:elapsed+entryDelay,damage:damage,radius:60))
-      } else { launchTrail("lionFlank",from:from,to:to,width:60,damage:damage) }
+        delayed.append(.init(kind:"enterLionFlank",start:from,end:to,due:elapsed+entryDelay,damage:damage,radius:90))
+      } else { launchTrail("lionFlank",from:from,to:to,width:90,damage:damage) }
     }
   }
   private mutating func sweepTrail(_ attack:HaesolDelayedAttack) {
@@ -1454,7 +1514,7 @@ extension HaesolBattle {
         let travel = max(0.10,p.distance(to:enemy.position)/420)
         emit("wispBolt",p,enemy.position,radius:net ? 11 : 7,life:travel)
         delayed.append(.init(kind:net ? "snare" : "wispImpact",start:p,end:enemy.position,due:elapsed+travel,
-                             damage:(12+strikeBonus*0.35)/sqrt(Double(sites.count)),radius:net ? 108 : 19))
+                             damage:(12+strikeBonus*0.35)/sqrt(Double(sites.count)),radius:net ? 108 : 35))
         shots[i] = elapsed+0.78
       }
     }
@@ -1527,9 +1587,12 @@ extension HaesolBattle {
   }
 
   static func drawReach(_ level: Int) -> Int { 155 + level * 6 }
-  static func orbitRadius(_ level: Int) -> Int { 66 + level * 7 }
+  static func orbitRadius(_ level: Int, flame: Bool) -> Int { 66 + level * 7 + (flame ? level * 9 / 2 : 0) }
 
-  private mutating func fireSkills() {
+  private static let orbTravel = 225.0
+  private func orbRadius(_ level: Int) -> Double { hasFlame ? 18 + 4 * Double(level) : 20 }
+
+  private mutating func fireSkills(_ viewport: HaesolViewport) {
     for skill in Self.skillIDs {
       if skill == "orbit", hasFlame, awakenings[skill] == "ripple" { continue }
       guard let level = skills[skill], (nextSkill[skill] ?? 0) <= elapsed else { continue }
@@ -1540,14 +1603,19 @@ extension HaesolBattle {
       let range: Double
       switch skill {
       case "draw": range = Double(Self.drawReach(level))
-      case "orbit": range = Double(Self.orbitRadius(level))
+      case "orbit": range = Double(Self.orbitRadius(level, flame: hasFlame))
+      case "crescent" where awakenings[skill] == nil: range = min(250, Self.orbTravel + orbRadius(level))
       case "smash": range = 100
       case "knife", "sunpin", "sunset": range = awakenings[skill] == "corona" ? 510 : 365
       default: range = 250
       }
       // 4단계 시절 저장된 출격은 재개해도 기존 발동 타이밍을 유지한다.
       let trigger = invasion == nil ? (skill == "draw" ? 156 : skill == "orbit" ? 100 : range) : range
-      let nearby = enemies.filter { $0.position.distance(to: player) <= trigger + $0.radius }
+      let field = skill == "guardblade" ? viewport.bounds(in: self) : nil
+      let nearby = enemies.filter { enemy in
+        if let field { return HaesolRadiantCut.visible(enemy.position, in: field) }
+        return enemy.position.distance(to: player) <= trigger + enemy.radius
+      }
       let priority = invasion != nil || frontStrength > 0 ? nearby.first { $0.major } : nil
       let target = priority ?? nearby.min {
         $0.position.distance(to: player) < $1.position.distance(to: player)
@@ -1567,8 +1635,9 @@ extension HaesolBattle {
         cooldown = 1.05
         let start = player
         let end = start.toward(target.position, by: range)
-        let width = 12 + Double(level) + (invasion == nil ? 0 : min(3, bladeTrainingBonus) + Double(level - 1) * 1.5)
-        let ids = line("draw", start, end, width: width, damage: damage, life: 0.17)
+        let baseWidth = 12 + Double(level) + (invasion == nil ? 0 : min(3, bladeTrainingBonus) + Double(level - 1) * 1.5)
+        let width = hasFlame ? min(40, baseWidth + Double(level) * 2.5) : baseWidth
+        let ids = line("draw", start, end, width: width, damage: damage, life: 0.29)
         if form == "echo" && hasFlame {
           // 최초 표적에서 사선을 교차하고 마지막에는 반대편으로 길게 벤다.
           let pivot = target.position
@@ -1582,7 +1651,7 @@ extension HaesolBattle {
             let dx = cos(angle)*halfLength, dy = sin(angle)*halfLength
             let from = pivot.offset(-dx,-dy), to = pivot.offset(dx,dy)
             delayed.append(.init(kind:"echo",start:from,end:to,
-                                 due:elapsed+Double(i+1)*0.095,damage:damage*0.54,radius:17))
+                                 due:elapsed+Double(i+1)*0.095,damage:damage*0.54,radius:i == 2 ? 42.5 : 17))
           }
         } else if form == "echo" {
           delayed.append(.init(kind:"echo",start:end,end:start,due:elapsed+0.20,damage:damage*1.25,radius:19))
@@ -1643,15 +1712,16 @@ extension HaesolBattle {
           delayed.append(.init(kind:"roarHit",start:origin,end:end,due:elapsed+0.16,damage:damage*1.90,radius:269))
         } else {
           let end = bound(origin.toward(aim,by:Double(290+level*38)),margin:2)
-          launchTrail("lionCharge",from:origin,to:end,width:Double(17+level*3),damage:damage*1.55)
+          launchTrail("lionCharge",from:origin,to:end,width:16.5 + Double(level)*6,damage:damage*1.55)
         }
       case "crescent":
         cooldown = 1.9
         guard let target else { continue }
-        let end = player.toward(target.position, by: 225)
+        let aim = player.distance(to:target.position) > 0.01 ? target.position : player.offset(direction.x,direction.y)
+        let end = player.toward(aim, by: Self.orbTravel)
         if form == "crosswind" && hasFlame {
           let nozzle = player
-          let tip = player.toward(target.position,by:HaesolFlameStream.reach)
+          let tip = player.toward(aim,by:HaesolFlameStream.reach)
           emit("crosswind",nozzle,tip,radius:HaesolFlameStream.reach,life:HaesolFlameStream.lifetime)
           for tick in 1...HaesolFlameStream.ticks {
             delayed.append(.init(kind:"streamTick",start:nozzle,end:tip,due:elapsed+Double(tick)*HaesolFlameStream.interval,
@@ -1660,11 +1730,10 @@ extension HaesolBattle {
           break
         }
         if hasFlame && form == "moonpierce" {
-          let aim = player.distance(to:target.position) > 0.01 ? target.position : player.offset(direction.x,direction.y)
           launchTrail("worldRoll",from:player,to:edgePoint(from:player,towards:aim),width:50,damage:damage*2.15)
           break
         }
-        let orbRadius = hasFlame ? 18 + 4 * Double(level) : 20
+        let orbRadius = self.orbRadius(level)
         launchFireball("crescent", from: player, to: end, width: orbRadius, damage: damage)
         if form == "crosswind" {
           let waveEnd = player.toward(target.position, by: hasFlame ? HaesolFlameWave.reach : 225)
@@ -1728,7 +1797,7 @@ extension HaesolBattle {
           }
           break
         }
-        let radius = Double(30+20*(form == "starfall" ? 3 : level-1))
+        let radius = Double(30+20*(form == "starfall" ? max(3,level-1) : level-1))
         let lens = marked.position.offset(-18,-95)
         emit("mark",lens,marked.position,radius:radius,life:0.58)
         delayed.append(.init(kind:"sunpin",start:lens,end:marked.position,due:elapsed+0.58,
@@ -1744,12 +1813,15 @@ extension HaesolBattle {
                                  due:elapsed+0.87+Double(i)*0.085,damage:damage*0.81,radius:showerRadius,linkedID:salvo))
           }
         }
-      default:
+      case "guardblade":
         cooldown = 1.7
-        if let target {
-          emit("guardblade", player, target.position, radius: target.radius + Double(level)*2)
-          hit(target.id, damage: damage * 0.78, source: player)
+        guard let target, let field else { continue }
+        let cut = HaesolRadiantCut(through: target.position, in: field, rank: level)
+        emit("guardblade", cut.start, cut.end, radius: cut.halfWidth, life: 0.40)
+        for enemy in nearby where cut.touches(enemy) {
+          hit(enemy.id, damage: damage * 0.78, source: player)
         }
+      default: continue
       }
       applyAfterimage(target:target,damage:damage)
       nextSkill[skill] =
@@ -1850,7 +1922,7 @@ extension HaesolBattle {
       case "knifeImpact":
         guard let id = a.targetID, let i = enemies.firstIndex(where: { $0.id == id }) else { continue }
         let target = enemies[i]
-        emit("knifeImpact", a.start, target.position, radius: target.radius, life: 0.16)
+        emit("knifeImpact", a.start, target.position, radius: target.radius, life: 0.22)
         if a.knifeForm == "pursuit" {
           enemies[i].embedded = min(8, enemies[i].embedded + 1)
         } else if a.knifeForm == "thread" && hasFlame {
@@ -1928,7 +2000,7 @@ extension HaesolBattle {
         let to = a.start.toward(end, by: distance * Double(step) / 6)
         var struck = a.struck ?? []
         let caught = enemies.filter {
-          $0.position.distanceToLine(from,to) < a.radius + $0.radius && !struck.contains($0.id)
+          $0.position.distanceToLine(from,to) <= a.radius + $0.radius && !struck.contains($0.id)
         }
         for foe in caught {
           struck.append(foe.id)

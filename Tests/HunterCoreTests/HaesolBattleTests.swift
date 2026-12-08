@@ -33,6 +33,41 @@ final class HaesolBattleTests: XCTestCase {
       "markAngle": 0,
     ]
   }
+  func testSolarReachAtContactAndAtMaximumDistance() throws {
+    func run(_ skill:String, _ form:String?, _ level:Int, _ offsets:[(Double,Double)]) throws -> (HaesolBattle,[HaesolHit]) {
+      let base = game(35,starter:skill)
+      var b = try fixture(base) { state in
+        state["terrain"] = []; state["nextSpawn"] = 500; state["nextAlly"] = 500
+        state["skills"] = [skill:level]
+        if let form { state["awakenings"] = [skill:form] }
+        state["enemies"] = offsets.enumerated().map { i,xy in
+          var e = enemy(400+i,"guard",base.player.offset(xy.0,xy.1),hp:1000)
+          e["stunnedUntil"] = 100; e["radius"] = 10
+          return e
+        }
+      }
+      var events = [HaesolHit]()
+      for _ in 0..<21 { events += b.advance(seconds:1.0/30,moveX:0,moveY:0) }
+      return (b,events)
+    }
+    let (jet,casts) = try run("crescent","crosswind",6,[(0,0),(0,600),(800,0),(-600,0),(100,0)])
+    let stream = try XCTUnwrap(casts.first{$0.kind == "crosswind"})
+    XCTAssertEqual(stream.from.distance(to:stream.to),365,accuracy:0.001)
+    XCTAssertTrue(jet.enemies.filter{(401...403).contains($0.id)}.allSatisfy{$0.hp == 1000})
+    XCTAssertLessThan(try XCTUnwrap(jet.enemies.first{$0.id == 404}).hp,1000)
+    XCTAssertFalse(HaesolFlameStream.touches(jet.enemies[1],from:jet.player,to:jet.player,age:1))
+    let (lens,marks) = try run("sunpin","starfall",6,[(65,0),(65,115),(65,145)])
+    XCTAssertEqual(marks.first{$0.kind == "sunpin"}?.radius,130)
+    XCTAssertLessThan(try XCTUnwrap(lens.enemies.first{$0.id == 401}).hp,1000)
+    XCTAssertEqual(lens.enemies.first{$0.id == 402}?.hp,1000)
+    let (_,miss) = try run("crescent",nil,1,[(260,0)])
+    XCTAssertFalse(miss.contains{$0.kind == "crescent"})
+    let (contact,_) = try run("crescent",nil,1,[(257,0)])
+    XCTAssertLessThan(try XCTUnwrap(contact.enemies.first).hp,1000)
+    XCTAssertEqual(HaesolBattle.orbitRadius(6,flame:true),135)
+    XCTAssertEqual(HaesolBattle.orbitRadius(6,flame:false),108)
+  }
+
   func testSingleAwakeningCanWaitAndIngredientIsRecognizable() throws {
     var run = try fixture(game(7, starter:"knife")) {
       $0["skills"] = ["knife":6]; $0["passives"] = ["focus":1]; $0["stones"] = 1
@@ -115,7 +150,7 @@ final class HaesolBattleTests: XCTestCase {
     let cards = b.cards
     b.reroll()
     XCTAssertEqual(b.cards,cards)
-    XCTAssertEqual(b.upgradePreview("orbit"),"기본 위력 22.5 · 반경 73")
+    XCTAssertEqual(b.upgradePreview("orbit"),"기본 위력 22.5 · 반경 77")
     var full = try fixture(game(7)) {
       $0["skills"] = ["draw":6,"knife":6,"smash":6,"orbit":6]
       $0["passives"] = ["focus":3,"afterimage":3,"resonance":3,"silk":3]
@@ -598,7 +633,8 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertTrue(slashes.allSatisfy{$0.lifetime == 0.40})
     XCTAssertEqual(hits,4)
     let pivot = base.player.offset(71,0)
-    XCTAssertTrue(slashes.allSatisfy{ pivot.distanceToLine($0.from,$0.to) < 0.001 && $0.radius==17 })
+    XCTAssertTrue(slashes.allSatisfy{ pivot.distanceToLine($0.from,$0.to) < 0.001 })
+    XCTAssertEqual(slashes.map { $0.radius }, [17,17,42.5])
     if slashes.count==3 {
       let angles=slashes.map{atan2($0.to.y-$0.from.y,$0.to.x-$0.from.x)}
       XCTAssertLessThan(angles[0],-0.70)
@@ -868,7 +904,7 @@ final class HaesolBattleTests: XCTestCase {
         XCTAssertEqual(center.distanceToLine(lion.from,lion.to),0,accuracy:0.00001)
         XCTAssertLessThan(lion.from.y,center.y);XCTAssertGreaterThan(lion.to.y,center.y)
         XCTAssertLessThan((lion.from.x-center.x)*(lion.to.x-center.x),0)
-        XCTAssertEqual(lion.radius,60);XCTAssertEqual(lion.lifetime,lion.from.distance(to:lion.to)/900,accuracy:0.001)
+        XCTAssertEqual(lion.radius,90);XCTAssertEqual(lion.lifetime,lion.from.distance(to:lion.to)/900,accuracy:0.001)
         for end in [lion.from,lion.to] {
           XCTAssertTrue((0...base.worldWidth).contains(end.x));XCTAssertTrue((0...base.worldHeight).contains(end.y))
         }

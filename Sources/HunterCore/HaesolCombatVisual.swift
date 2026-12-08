@@ -3,6 +3,32 @@ import Foundation
 import CoreGraphics
 #endif
 
+/// 입력 기준점은 손끝을 따라가되 화면 속 받침은 왼쪽 아래의 작은 타원 안에서만 움직인다.
+struct HaesolThumbPad {
+  let size: CGSize
+  var diameter: CGFloat { min(164, min(size.width, size.height) * 0.78) }
+  var travel: CGFloat { diameter * 0.29 }
+  func center(for reference: CGPoint?) -> CGPoint {
+    let rx = min(30, max(0, size.width - diameter - 8) / 2)
+    let ry = min(24, max(0, size.height - diameter - 8) / 2)
+    let home = CGPoint(x: diameter/2 + rx + min(8, rx), y: size.height - diameter/2 - ry - min(8, ry))
+    guard let reference, rx > 0, ry > 0 else { return home }
+    let dx = reference.x - home.x, dy = reference.y - home.y
+    let scale = max(1, hypot(dx/rx, dy/ry))
+    return CGPoint(x: home.x + dx/scale, y: home.y + dy/scale)
+  }
+
+  func track(from base: CGPoint, to point: CGPoint) -> (reference: CGPoint, knob: CGSize, axis: CGPoint) {
+    let dx = point.x - base.x, dy = point.y - base.y
+    let length = hypot(dx,dy)
+    let extra = max(0,length - travel) / max(1,length)
+    let reference = CGPoint(x: base.x + dx*extra, y: base.y + dy*extra)
+    let scale = min(1,max(0,(length-5)/max(1,travel-5))) / max(1,length)
+    let axis = CGPoint(x: dx*scale, y: dy*scale)
+    return (reference, CGSize(width: axis.x*travel, height: axis.y*travel), axis)
+  }
+}
+
 /// 적이 실제로 겨냥한 선분 내부에만 화살촉을 놓는다. 표적 바로 앞은 비워 둔다.
 public struct HaesolWarningPath {
   public let source, target: HaesolPoint
@@ -119,11 +145,20 @@ public struct HaesolCombatVisual {
                           opacity: opacity * fade * (reduced ? 0.74 : 1), whiteHeat: whiteHeat,
                           mirrored: mirrored, foreground: foreground))
     }
+    // 한 번의 타격 안에서 앞쪽은 빠르게 뻗고 뒤쪽은 늦게 걷힌다.
+    let rush = 1 - pow(1 - min(1, t / 0.43), 2)
+    let decay = min(1, (1-t)*2.6)
+    func wake(_ art: Art, behind point: HaesolPoint, length: Double, breadth: Double, phase: Double) {
+      let mid = point.offset(-cos(direction)*length*0.55, -sin(direction)*length*0.55)
+      paint(art, mid, length, at:phase, tilt:direction, aspect:breadth/length, opacity:0.82*decay)
+    }
     func focusLens(at phase: Double, opacity: Double) {
-      let distance = start.distance(to:end), width = 2*r
-      let point = distance > 1 ? along(0.5,height:0) : end.offset(0,-1.35*r)
-      paint(.lens,point,width,at:phase,tilt:distance > 1 ? direction - .pi/2 : 0,
-            aspect:(distance > 1 ? distance : 2.7*r)/width,opacity:opacity)
+      // 렌즈 그림의 아래쪽 초점만 표적에 고정한다. 지면 표시는 실제 판정 지름을 유지한다.
+      let width = 3*r
+      let height = 96 + 1.15*r
+      let tilt = start.distance(to:end) > 1 ? direction - .pi/2 : 0
+      let point = center(of:end,u:0.5,v:0.90,width:width,height:height,tilt:tilt)
+      paint(.lens,point,width,at:phase,tilt:tilt,aspect:height/width,opacity:opacity)
     }
     switch motion {
     case .support(let role, let hand):
@@ -189,7 +224,8 @@ public struct HaesolCombatVisual {
       }
     case .splinter:
       let tip = along(t, height: 15)
-      paint(flame ? .sunKnife : .dagger, tip, max(42, r*2.6), at: 0.28 + 0.45*t,
+      if !reduced { wake(flame ? .flameEdge : .steelDraw, behind:tip, length:36+34*rush, breadth:20, phase:0.25+0.4*t) }
+      paint(flame ? .sunKnife : .dagger, tip, max(55, r*3.2), at: 0.28 + 0.45*t,
             tilt: direction, opacity: min(1,(1-t)*12))
     case .rollingSun:
       let center = along(t, height: r*0.59)
@@ -198,8 +234,14 @@ public struct HaesolCombatVisual {
         paint(.hotMetal, along(t,height:2), 1.84*r, at:0.54, tilt:direction, aspect:0.31, opacity:0.74)
       }
       paint(.moltenOrb,center,2*r,at:pulse,tilt:turn*event.lifetime*2.7)
+      if !reduced {
+        wake(.flameWave, behind:center, length:r*(1.8+0.32*pulse), breadth:r*1.5, phase:pulse)
+        paint(.hotMetal,along(t,height:3),1.6*r,at:0.28+0.38*t,tilt:direction,aspect:0.52,opacity:0.72,whiteHeat:true)
+      }
     case .wispShot:
-      paint(.wisp,along(t,height:16), max(24,1.8*r), at:0.28+0.45*t, tilt:direction)
+      let tip = along(t,height:16)
+      paint(.wisp,tip,max(34,2.1*r),at:0.28+0.45*t,tilt:direction)
+      if !reduced { wake(.wisp,behind:tip,length:44,breadth:17,phase:0.45) }
     case .lionRun:
       let left = end.x < start.x
       let stride = Int(t*event.lifetime*11)%4
@@ -209,6 +251,13 @@ public struct HaesolCombatVisual {
       let body = center(of:along(t,height:0),u:0.5,v:0.82,width:size,height:size,tilt:pitch,mirrored:left)
       paint(.lion,body,size,at:phase,tilt:pitch,
             opacity:min(1,(1-t)*10),mirrored:left)
+      if !reduced {
+        let paw = along(t,height:4)
+        wake(.hotGround,behind:paw,length:size*0.79,breadth:size*0.24,phase:phase)
+        let kick = (t*event.lifetime*5.5).truncatingRemainder(dividingBy:1)
+        let dust = paw.offset(-cos(direction)*size*0.33*kick,-sin(direction)*size*0.33*kick-size*0.19*kick)
+        paint(.hotMetal,dust,size*0.38,at:kick,tilt:direction,opacity:0.78*(1-kick))
+      }
     case .roar:
       let distance = max(1,start.distance(to:end))
       let left = end.x < start.x
@@ -226,7 +275,10 @@ public struct HaesolCombatVisual {
             at:min(0.78,0.15+t),opacity:min(1,(1-t)*6),mirrored:left)
     case .clash:
       paint(.heatwave,end,2*r*max(0.12,min(1,t*1.45)),at:t)
-      if !reduced { paint(.hotMetal,end.offset(0,-6),1.4*r,at:t,aspect:0.61) }
+      if !reduced {
+        paint(.hotMetal,end.offset(0,-6),1.8*r,at:t,aspect:0.61)
+        paint(.groundEruption,end.offset(0,-r*0.54*rush),r*(0.8+0.9*rush),at:t,aspect:1.25,opacity:decay)
+      }
     case .quakeBed:
       let length = max(1,start.distance(to:end))
       let span = length + 2*r
@@ -251,7 +303,7 @@ public struct HaesolCombatVisual {
         break
       }
       if flame && kind == "duel" {
-        paint(.knifeBreak,end.offset(0,-18),2.5*r,at:t)
+        paint(.spark,end.offset(0,-18),2.5*r,at:0.34+0.65*t)
         if !reduced {
           for i in 0..<4 {
             let a = direction + Double(i) * .pi/2 + 0.32
@@ -285,17 +337,68 @@ public struct HaesolCombatVisual {
           }
         }
       } else if kind == "duel" {
-        paint(flame ? .knifeBreak : .spark, end.offset(0,-18), 2*r, at: t)
+        paint(.spark, end.offset(0,-18), 2*r, at: t)
       } else {
-        let blade: Art = flame ? (power ? .flameWave : .flameEdge) : .steelDraw
-        // 은색 칼날 주위의 투명 여백까지 피해선 폭으로 줄이면 원경에서 흰 막대만 남는다.
-        // 칼날은 중앙에 두고 바깥 손목 궤적과 잔상이 펼쳐질 세로 공간만 준다.
-        let height = flame ? 2*r : min(3.8*r, reach*0.49)
-        paint(blade, center, reach, at: t, tilt: direction, aspect: height/reach)
-      }
-      if !reduced && (!flame || (kind != "duel" && kind != "echo")) && (power || kind == "echo" || kind == "duel") {
-        paint(flame ? .hotMetal : .spark, along(0.72 + 0.20 * t, height:12), min(reach*0.32,r*2),
-              at: (t - 0.20) / 0.80, tilt: direction, aspect: 0.42)
+        let blade: Art = flame ? .sunCut : .steelDraw
+        let height = min(reach*0.74, max(62, r*(flame ? 5.1 : 6.2)))
+        if reduced {
+          paint(blade,center,reach,at:t,tilt:direction,aspect:height/reach)
+          break
+        }
+        // 검광의 길이와 두께를 고정하고 손을 축으로 회전한다. 잔상도 같은 궤적을 늦게 지난다.
+        let hand = start.offset(0,-22)
+        if kind == "draw" {
+          // 칼집의 섬광 → 한 번의 직선 통과 → 뒤늦게 흩어지는 잔불. 검광은 회전하거나 늘어나지 않는다.
+          if t < 0.15 {
+            let hilt = along(0.075,height:24)
+            let gleam = 0.45 + 0.55*t/0.15
+            paint(.spark,hilt,46,at:0.04,tilt:direction,aspect:0.56,opacity:gleam,whiteHeat:true)
+            paint(.spark,hilt,34,at:0.04,tilt:direction + .pi/2,aspect:0.51,opacity:gleam)
+            break
+          }
+          let pass = min(1,(t-0.15)/0.27)
+          let release = max(0,(t-0.42)/0.58)
+          let fade = pow(1-release,1.45)
+          let axis = direction - 0.085
+          let point = along(0.5-0.19*(1-pass)+0.045*release,height:21)
+          let depth = height*(flame ? 0.57 : 0.41)
+          paint(blade,point,reach,at:flame ? 0.36+0.55*release : 0.43+0.32*release,
+                tilt:axis,aspect:depth/reach,opacity:fade)
+          let front = along(0.10+0.86*pass,height:17+pass*9)
+          paint(.spark,front,reach*0.55,at:0.06,tilt:axis,aspect:0.32,
+                opacity:fade*fade,whiteHeat:true)
+          if power {
+            paint(blade,point.offset(0,5),reach,at:0.52,tilt:axis,
+                  aspect:depth*0.65/reach,opacity:0.67*fade,whiteHeat:true)
+            let burst = front.offset(cos(axis)*release*24,sin(axis)*release*24-12*release)
+            paint(flame ? .hotMetal : .spark,burst,reach*0.35,at:0.36+0.55*release,
+                  tilt:axis,aspect:0.74,opacity:pass*fade)
+          }
+          break
+        }
+        let side: Double = event.id.isMultiple(of: 2) ? 1 : -1
+        func sweep(_ time: Double) -> Double {
+          let u = max(0, min(1, time / 0.54))
+          return direction + side*(0.78*pow(1-u,2) - 0.26*max(0,(time-0.54)/0.46))
+        }
+        func arc(_ time: Double, alpha: Double, hot: Bool) {
+          let angle = sweep(time)
+          let pivot = hand.offset(cos(angle)*reach/2,sin(angle)*reach/2)
+          let frame = flame ? 0.08+0.84*time : 0.41+0.36*max(0,(time-0.47)/0.53)
+          paint(blade,pivot,reach,at:frame,tilt:angle,aspect:height/reach,
+                opacity:alpha,whiteHeat:hot)
+        }
+        let fade = min(1,(1-t)*2.1)
+        arc(t,alpha:fade,hot:false)
+        let lag = max(0,t-0.13)
+        arc(lag,alpha:0.48*fade,hot:true)
+        if power {
+          arc(max(0,t-0.23),alpha:0.31*fade,hot:false)
+          let a = sweep(t)
+          let tip = hand.offset(cos(a)*reach*0.9,sin(a)*reach*0.9)
+          paint(flame ? .hotMetal : .spark,tip,reach*0.32,at:0.36+0.52*t,
+                tilt:a+side*0.8,aspect:0.64,opacity:fade,whiteHeat:true)
+        }
       }
     case .flyingBlade:
       let returning = kind == "solarReturn"
@@ -303,13 +406,17 @@ public struct HaesolCombatVisual {
       let light = kind == "guardblade" || prism
       if light {
         if kind == "guardblade" && event.damage == 0 {
-          // 평타는 단일 대상, 마도탄을 쳐낸 반격만 선분 전체를 관통한다.
-          paint(.aegis, start.offset(cos(direction)*21,sin(direction)*21-22),36*strength,at:t,tilt:direction)
-          paint(.prism, end.offset(0,-16), 2*r, at:t, tilt:direction)
+          // 검광의 중심선은 판정에 사용한 양 끝점을 그대로 잇는다. 바깥 파편은 장식이다.
+          let frame = reduced ? 2 : min(7, Int(t * 8))
+          let center = along(0.5, height: 0)
+          stamps.append(.init(sheet: 58, frame: frame, x: center.x, y: center.y,
+                              width: max(1, start.distance(to: end)), height: r * 160 / 14,
+                              angle: direction, opacity: decay * (reduced ? 0.74 : 1)))
           break
         }
         let distance = max(1, start.distance(to: end))
-        paint(.prism, along(0.5), distance, at: t, tilt: direction, aspect: 2 * r / distance)
+        let length = distance * (reduced ? 1 : 0.3+0.7*rush)
+        paint(.prism, along(length/distance*0.5), length, at:t, tilt:direction, aspect:3.1*r/length)
         if !reduced {
           paint(.aegis,start.offset(0,-19),r*(prism ? 3.4 : 2.1),at:t,tilt:direction)
           if prism {
@@ -332,8 +439,9 @@ public struct HaesolCombatVisual {
       let orbFrame = flame ? 0.46 + 0.10*sin(t * .pi*2) : t
       paint(blade, center, size, at:orbFrame, tilt: direction,
             opacity:flame && returning ? min(1,(1-t)*8) : 1)
-      if flame && !reduced && power {
-        paint(.jet,along(max(0,min(1,t/0.80)-0.13)),size*0.85,at:t,tilt:direction + .pi/2,aspect:1.25)
+      if flame && !reduced {
+        wake(.flameWave,behind:center,length:size*(power ? 1.54 : 1.08),breadth:size,phase:orbFrame)
+        paint(.hotMetal,center,size*0.72,at:orbFrame,tilt:direction+turn*4,opacity:0.64*decay,whiteHeat:true)
         if returning && form == "moonpierce" {
           for sign in [-1.0,1.0] {
             let fin = center.offset(-sin(direction)*sign*r*0.47,cos(direction)*sign*r*0.47)
@@ -351,8 +459,8 @@ public struct HaesolCombatVisual {
         let roar = reduced ? 0.55 : 0.48 + 0.16*sin(seconds*19)
         let fade = min(1,(1-t)*5)
         paint(.stream,along(u*0.5,height:12),front,at:roar,tilt:direction,
-              aspect:thickness*1.22/front,opacity:fade)
-        paint(.sundial,start.offset(0,-11),62,at:0.43,tilt:direction + .pi/2,aspect:0.57,opacity:fade)
+              aspect:thickness*(reduced ? 1.22 : 1.49+0.13*sin(seconds*29))/front,opacity:fade)
+        paint(.sundial,start.offset(0,-11),82,at:0.43,tilt:direction + .pi/2,aspect:0.57,opacity:fade)
         break
       }
       for pulse in 0..<3 {
@@ -387,10 +495,13 @@ public struct HaesolCombatVisual {
         let body = incoming ? point.offset(-cos(direction)*size*0.30,-sin(direction)*size*0.30) : point
         paint(incoming ? .meteor : .moltenOrb,body,size*(incoming ? 1.55 : 1),at:0.22+t*0.53,
               tilt:incoming ? direction - 3 * .pi/4 : 0)
-        if !reduced { paint(.hotMetal,end,size,at:t,aspect:0.29,opacity:0.65) }
+        if !reduced {
+          paint(.hotMetal,end,size,at:t,aspect:0.39,opacity:0.72)
+          wake(.flameEdge,behind:body,length:size*(1+plunge),breadth:size*0.8,phase:0.34+0.28*t)
+        }
       } else if kind == "mark" {
         paint(.sundial,end,2*r,at:0.2+0.55*t,aspect:0.70,opacity:0.56)
-        focusLens(at:0.16+t*0.60,opacity:0.50+0.48*t)
+        focusLens(at:0.07+t*0.66,opacity:0.55+0.45*t)
       } else {
         paint(flame ? .hotMetal : .spark, end.offset(0,-12), r*(0.75+0.6*t), at:t)
       }
@@ -424,19 +535,19 @@ public struct HaesolCombatVisual {
           }
         } else {
           let spin = kind == "twin" ? -1.0 : 1.0
-          paint(.vortex,end.offset(0,-5),2*r,at:t,tilt:spin*turn*0.72)
+          paint(.vortex,end.offset(0,-5),2*r,at:t,tilt:spin*(rush*1.45+turn*0.83))
           if !reduced {
-            let n = min(3,rank-1)
+            let n = min(3,1+rank/2)
             for i in 0..<n {
-              let a = spin*(turn*4.4 + Double(i)*2 * .pi/Double(n))
-              paint(.flameEdge,end.offset(cos(a)*r*0.70,sin(a)*r*0.70-5),r*0.62,
-                    at:t,tilt:a + spin * .pi/2,aspect:0.58)
+              let a = spin*(2*rush+turn*4.6 + Double(i)*2 * .pi/Double(n))
+              paint(.flameEdge,end.offset(cos(a)*r*0.70,sin(a)*r*0.70-5),r*0.96,
+                    at:0.18+0.64*t,tilt:a + spin * .pi/2,aspect:0.68,opacity:decay)
             }
           }
         }
         break
       }
-      let angle = Double(event.id % 8) * .pi / 4 + turn * 4.8
+      let angle = Double(event.id % 8) * .pi / 4 + (reduced ? 0 : 2.1*rush + turn*4.5)
       let count = reduced ? 1 : (kind == "ripple" ? 4 : 2)
       for i in 0..<count {
         let phase = Double(i) / Double(count)
@@ -447,7 +558,11 @@ public struct HaesolCombatVisual {
           paint(flame ? (i.isMultiple(of:2) ? .eruption : .flameEdge) : .moonBlade, point, r*(0.44+0.35*t),
                 at:age, tilt:cos(a)*0.30, aspect:0.42+0.80*t)
         } else {
-          paint(flame ? .flameEdge : .slash, point, r*0.92, at:t, tilt:a + .pi/2, aspect:0.62)
+          paint(.slash,point,r*1.22,at:t,tilt:a + .pi/2,aspect:0.82)
+          if !reduced {
+            let edge = end.offset(cos(a+0.52)*r*0.88,sin(a+0.52)*r*0.76-12)
+            paint(.spark,edge,r*0.45,at:0.26+0.46*t,tilt:a,opacity:decay,whiteHeat:true)
+          }
         }
       }
     case .link:
@@ -459,7 +574,11 @@ public struct HaesolCombatVisual {
         let knotPhase = reduced ? 0.52 : min(0.95,0.16 + 0.85*t)
         paint(.binding,end.offset(0,-17),2.4*r,at:knotPhase,aspect:1.13,opacity:burn)
         if !reduced {
-          paint(.vortex,end.offset(0,-8),1.6*r,at:0.4,tilt:-turn*0.5,aspect:0.39,opacity:burn)
+          paint(.vortex,end.offset(0,-8),2.2*r,at:0.4,tilt:-turn*2.2,aspect:0.51,opacity:burn)
+          if length > 1 {
+            let knot = along(min(1,turn*2.8),height:15)
+            paint(.hotMetal,knot,1.6*r,at:t,tilt:direction,opacity:burn,whiteHeat:true)
+          }
         }
       } else {
         let count = reduced ? 2 : 4
@@ -471,7 +590,8 @@ public struct HaesolCombatVisual {
     case .impact:
       let center = kind == "quake" ? start : end
       if kind == "wispImpact" {
-        paint(.wisp,end.offset(0,-9),max(24,2*r),at:t)
+        paint(.wisp,end.offset(0,-9),max(34,2.4*r),at:t)
+        if !reduced { paint(.wisp,end.offset(0,-9-19*rush),max(25,r),at:t,opacity:decay,whiteHeat:true) }
         break
       }
       if kind == "threadBurn" {
@@ -485,7 +605,15 @@ public struct HaesolCombatVisual {
         // 원화에서 빛나는 균열은 셀 높이의 약 1/3을 차지한다.
         paint(.fault,along(0.5,height:0),width,at:t,tilt:direction,aspect:4.8*r/width)
         if !reduced {
-          paint(.hotMetal,along(min(1,t*1.8),height:1),1.4*r,at:t,tilt:direction,aspect:0.54)
+          paint(.hotMetal,along(rush,height:1),1.9*r,at:t,tilt:direction,aspect:0.72)
+          for i in 0..<2 {
+            let onset = 0.12+Double(i)*0.21
+            let lift = (t-onset)/(1-onset)
+            guard lift >= 0 else { continue }
+            let site = along(0.32+Double(i)*0.54,height:r*0.85*sqrt(lift))
+            paint(.hotMetal,site,r*(kind == "quake" ? 2.2 : 1.58),at:lift,
+                  tilt:Double(i)*0.63-0.31,aspect:1.45,opacity:decay,whiteHeat:i==0)
+          }
           if kind == "quake" { paint(.fissure,end,2.1*r,at:(t-0.18)/0.82,tilt:direction,aspect:0.70) }
         }
         break
@@ -496,18 +624,19 @@ public struct HaesolCombatVisual {
         let lanes = reduced ? [0.0] : [-0.22,0.22]
         for slope in [-0.57,0.57] {
           for lane in lanes {
-            let point = center.offset(-sin(slope)*r*lane,cos(slope)*r*lane-7)
+            let spread = reduced ? r : r*(1.42-0.42*rush)
+          let point = center.offset(-sin(slope)*spread*lane,cos(slope)*spread*lane-7)
             paint(.wisp,point,1.93*r,at:0.38+0.40*t,tilt:slope,aspect:0.19,opacity:fade)
           }
         }
         break
       }
       if flame && ["pursuit","lureBurst"].contains(kind) {
-        paint(kind == "pursuit" ? .knifeBreak : .wisp,center.offset(0,-9),2*r,at:t)
+        paint(kind == "pursuit" ? .spark : .wisp,center.offset(0,-9),2*r,at:t)
         if !reduced && kind == "pursuit" {
           for i in 0..<3 {
             let a = Double(i)*2 * .pi/3 + 0.3
-            paint(.dagger,center.offset(cos(a)*r*turn,sin(a)*r*turn-13),0.76*r,at:t,tilt:a)
+            paint(.dagger,center.offset(cos(a)*r*turn,sin(a)*r*turn-13),1.08*r,at:t,tilt:a)
           }
         }
         break
@@ -542,29 +671,144 @@ public struct HaesolCombatVisual {
           }
         }
       } else if kind == "sunpin" {
-        focusLens(at:t,opacity:1)
-        if !reduced { paint(.hotMetal,end,2*r,at:t,aspect:0.59) }
+        focusLens(at:0.79,opacity:min(1,(1-t)*1.65))
+        if !reduced { paint(.hotMetal,end,2*r,at:t,aspect:0.72)
+          paint(.heatwave,end,r*(0.48+1.52*rush),at:t,aspect:0.65,opacity:decay) }
       } else {
         paint(.groundEruption, end.offset(0, -r * 0.35), 2*r, at: t)
+        if !reduced {
+          paint(.heatwave,end,r*(0.34+1.66*rush),at:t,aspect:0.71,opacity:decay)
+          paint(.hotMetal,end.offset(0,-r*0.65*rush),r*1.44,at:t,aspect:1.42,opacity:decay,whiteHeat:true)
+        }
         if !reduced && form == "corona" {
           paint(.fissure,end,2*r,at:(t-0.16)/0.84,aspect:0.72,opacity:0.83)
         }
       }
     case .sigil:
       let breath = reduced ? 0 : sin(t * event.lifetime * 3 + Double(event.id%5))
-      paint(.wisp,end.offset(0,-18-breath*3),2*r+breath*3,at:0.45+breath*0.20,
+      let core = end.offset(0,-18-breath*4)
+      paint(.wisp,core,2.3*r+breath*3,at:0.45+breath*0.20,
             tilt:direction+breath*0.12,opacity:min(1,(1-t)*7))
+      if !reduced {
+        paint(.wisp,core.offset(0,-r*0.25),r*(1.26+breath*0.22),at:0.43,opacity:0.62*decay,whiteHeat:true)
+      }
     case .fireball:
       let center = along(min(1, t / 0.85))
       paint(.fire, center, 44, at: t < 0.85 ? 0.23 + t * 0.48 : t,
             tilt: direction + .pi / 2)
     case .contact:
-      let size = min(96, max(22, r * (kind == "break" ? 2.25 : 2.0)))
-      paint(kind == "knifeImpact" && flame ? .knifeBreak : (kind == "break" ? .crystal : .spark), end.offset(0, kind == "break" ? -18 : -r * 0.95),
+      let size = min(102, max(28, r * (kind == "knifeImpact" ? 3.6 : kind == "break" ? 2.9 : 2.22)))
+      if kind == "knifeImpact" {
+        // 바닥 사각형이 남는 착탄 그림 대신 중심 섬광과 진행 방향으로 튀는 파편을 분리한다.
+        let point = end.offset(0,-r*0.95)
+        paint(.spark,point,size,at:0.34+0.65*t,tilt:direction,whiteHeat:true)
+        if !reduced {
+          for sign in [-1.0,1.0] {
+            let a = direction + sign*0.72
+            let shard = point.offset(cos(a)*size*0.48*rush,sin(a)*size*0.48*rush)
+            paint(flame ? .hotMetal : .spark,shard,size*0.74,at:0.35+0.62*t,
+                  tilt:a+0.36,aspect:0.43,opacity:decay,whiteHeat:true)
+          }
+        }
+        break
+      }
+      paint(kind == "break" ? .crystal : .spark, end.offset(0, kind == "break" ? -18 : -r * 0.95),
             size, at: t, tilt: Double(event.id % 7) * 0.37)
+      if !reduced && kind == "break" {
+        for sign in [-1.0,1.0] {
+          let a = direction + sign*0.86
+          let shard = end.offset(cos(a)*size*0.61*rush,sin(a)*size*0.61*rush-r)
+          paint(.spark,shard,size*0.58,at:t,tilt:a,aspect:0.62,opacity:decay,whiteHeat:true)
+        }
+      }
     case .pickup:
       paint(.spark, end.offset(0, -15 - 20 * turn), 27, at: t, opacity: 0.85)
     }
     return stamps
+  }
+}
+
+/// 4열 3행으로 구운 효과. 고정된 셀 순서로 일시정지와 재개 시 같은 프레임을 쓴다.
+public enum HaesolSolarSheet: Int, CaseIterable {
+  case steel = 59, ember, wheel, vortex, field, jet, orb, iceTail, tail, flare, shard, knot, bind, rift, charge, focus, dawn
+  public var asset: String { "HSSun" + String(describing:self).prefix(1).uppercased() + String(describing:self).dropFirst() }
+}
+
+extension HaesolCombatVisual {
+  /// 바닥·인물·투사체 위치는 기존 궤적을 따르고, 빛과 불길은 전투 시계로 재생한다.
+  public func render(progress: Double, reduced: Bool) -> [HaesolCombatStamp] {
+    guard !reduced else { return sample(progress: progress, reduced: true) }
+    let t = max(0,progress)
+    guard t < 1 else { return [] }
+    let start = event.from, end = event.to, flame = event.flame ?? true
+    let r = max(1,event.radius), span = start.distance(to:end)
+    let a = atan2(end.y-start.y,end.x-start.x), fade = min(1,(1-t)*7)
+    let frame = Int(t*12), cycle = Int(t*event.lifetime*24)%12
+    func at(_ u:Double, _ height:Double = 0) -> HaesolPoint {
+      start.offset((end.x-start.x)*u,(end.y-start.y)*u-height)
+    }
+    func tile(_ sheet:HaesolSolarSheet, _ point:HaesolPoint, _ width:Double, _ height:Double,
+              _ angle:Double = 0, _ opacity:Double = 1, cell:Int? = nil) -> HaesolCombatStamp {
+      .init(sheet:sheet.rawValue,frame:cell ?? frame,x:point.x,y:point.y,width:width,height:height,
+            angle:angle,opacity:opacity)
+    }
+    func wake(_ point:HaesolPoint,_ width:Double,_ height:Double) -> HaesolCombatStamp {
+      let center = point.offset(-cos(a)*width*0.41,-sin(a)*width*0.41)
+      return tile(flame ? .tail : .iceTail,center,width,height,a,fade,cell:cycle)
+    }
+    func base() -> [HaesolCombatStamp] { sample(progress:t,reduced:false) }
+    switch event.kind {
+    case "draw","echo","duel","afterimage":
+      let width = max(1,span+2*r)
+      let height = max(width*0.56,r*4.6)
+      let center = at(0.5,10).offset(sin(a)*height*0.079,-cos(a)*height*0.079)
+      return [tile(flame ? .ember : .steel,center,width*1.43,height,a)]
+    case "orbit","twin","ripple":
+      if flame && event.kind == "ripple" {
+        return [tile(.field,end,2.24*r,2.24*r,t*2 * .pi,0.81,cell:cycle)]
+          + base().filter { $0.sheet != 46 && $0.sheet != 47 }
+      }
+      return [tile(flame ? .vortex : .wheel,end,2.52*r,2.52*r)]
+    case "mark","lanceFall","sunpin","sunLance":
+      let charging = event.kind == "mark" || event.kind == "lanceFall"
+      // 렌즈의 지면 초점은 셀 중앙에서 아래로 61픽셀이다. 집중과 낙하가 같은 지점을 공유한다.
+      let scale = r/132
+      return [tile(charging ? .charge : .focus,end.offset(0,-61*scale),352*scale,320*scale)]
+    case "knifeImpact","wispImpact","threadBurn":
+      let size = event.kind == "knifeImpact" ? max(74,4.4*r) : 2.42*r
+      return [tile(flame ? .flare : .shard,end.offset(0,-12),size,size,a)]
+    case "thread":
+      let size = max(52,3*r)
+      return base() + [tile(flame ? .knot : .bind,end.offset(0,-16),size,size,0,fade,cell:cycle)]
+    case "crosswind" where flame && event.lifetime > 0.9:
+      let front = max(1,min(span,HaesolFlameStream.length(at:t*event.lifetime)))
+      let p = at(front/max(1,span)*0.5,12)
+      return [tile(.jet,p,front*1.22,HaesolFlameStream.halfWidth(at:front)*2.58,a,fade,cell:cycle)]
+        + base().filter { $0.sheet == 34 }
+    case "crescent","solarReturn","worldRoll":
+      guard flame else { return base() }
+      let rolling = event.kind == "worldRoll"
+      let p = rolling ? at(t,r*0.59) : at(min(1,t/0.80),20)
+      return [wake(p,4.1*r,2.3*r),tile(.orb,p,3.42*r,3.42*r,t*5,rolling ? 1 : fade,cell:cycle)]
+    case "lionCharge","lionFlank":
+      return [wake(at(t,r*0.81),4.8*r,2.7*r)] + base()
+    case "lionRoar":
+      return [tile(.rift,start.offset(0,-r*0.14),r*0.74,r*0.93)] + base()
+    case "smash","quake":
+      return [tile(.rift,end.offset(0,-r*0.68),2.46*r,3*r,0,0.9)]
+    case "lure":
+      return [tile(.knot,end.offset(0,-12),3*r,3*r,0,0.7,cell:cycle)] + base()
+    case "snare","lureBurst","sunset":
+      return base() + [tile(.flare,end,2.35*r,2.35*r,0,0.84)]
+    case "solarDrop":
+      let layers = base()
+      guard let rock = layers.first(where:{ $0.sheet == 39 || $0.sheet == 35 }) else { return layers }
+      return [wake(.init(x:rock.x,y:rock.y),rock.width*1.75,rock.width)] + layers
+    case "wispBolt","splitKnife":
+      return [wake(at(t,16),event.kind == "wispBolt" ? 62 : 108,39)] + base()
+    case "prismReturn":
+      return base() + [tile(.shard,end,5*r,5*r,a)]
+    default: return base()
+    }
   }
 }

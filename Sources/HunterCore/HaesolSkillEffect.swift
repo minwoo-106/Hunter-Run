@@ -9,10 +9,12 @@ public enum HaesolFlameStream {
   }
   public static func halfWidth(at distance:Double) -> Double { 19 + min(reach,max(0,distance))*0.21 }
   static func touches(_ enemy:HaesolEnemy, from start:HaesolPoint, to end:HaesolPoint, age:Double) -> Bool {
-    let direction = HaesolPoint.zero.toward(.init(x:end.x-start.x,y:end.y-start.y),by:1)
+    let span = start.distance(to:end)
+    guard span > 0.001 else { return false }
+    let direction = HaesolPoint(x:(end.x-start.x)/span, y:(end.y-start.y)/span)
     let dx = enemy.position.x-start.x, dy = enemy.position.y-start.y
     let forward = dx*direction.x + dy*direction.y
-    return forward >= -enemy.radius && forward <= length(at:age)+enemy.radius
+    return forward >= -enemy.radius && forward <= min(span,length(at:age))+enemy.radius
         && abs(dx*direction.y-dy*direction.x) <= halfWidth(at:forward)+enemy.radius
   }
 }
@@ -41,13 +43,13 @@ public enum HaesolKnifeFlight {
 
   /// 비도 끝이 원점이다. 장식만 칼등 뒤에 붙고 비행·착탄 위치는 동일하다.
   public static func layers(rank:Int, flame:Bool, reduced:Bool) -> [HaesolCombatStamp] {
-    let size = Double(35 + 3*rank)
+    let size = Double(44 + 4*rank)
     var result: [HaesolCombatStamp] = []
-    if flame && rank >= 2 && !reduced {
-      let length = Double(17 + rank*9)
-      result.append(.init(sheet:8,frame:0,x:-size*0.65-length*0.34,y:0,
-                          width:length,height:Double(4+rank*3),angle:0,opacity:0.88))
-      if rank >= 3 {
+    if !reduced {
+      let length = Double(35 + rank*10)
+      result.append(.init(sheet:flame ? 8 : 19,frame:flame ? 0 : 2,x:-size*0.65-length*0.34,y:0,
+                          width:length,height:Double(15+rank*3),angle:0,opacity:0.88))
+      if flame && rank >= 3 {
         for side in [-1.0,1.0] {
           result.append(.init(sheet:15,frame:0,x:-size*0.63,y:side*5,width:22,height:6,
                               angle:side*0.38,opacity:0.91))
