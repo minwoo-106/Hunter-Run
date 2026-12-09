@@ -3,6 +3,35 @@ import XCTest
 @testable import HunterCore
 
 final class HaesolArchiveTests: XCTestCase {
+    func testRewrittenDialogueRestartsOnlyTheOpenSceneOnce() throws {
+        var repo = HaesolRepository(directory: directory())
+        var old = HaesolArchive()
+        old.dialogueEdition = 2
+        old.briefingStage = 2
+        old.line = 2
+        try repo.store(old)
+        var current = try repo.load()
+        XCTAssertEqual(current.briefingStage, 2)
+        XCTAssertEqual(current.line, 0)
+        current.line = 3
+        try repo.store(current)
+        XCTAssertEqual(try repo.load().line, 3)
+
+        old.briefingStage = nil
+        old.showingAfterword = true
+        for id in [2, 36] {
+            old.receipt = HaesolReceipt(stageID: id, difficulty: 0, won: true, first: true,
+                                        xp: 180, coins: 50, kills: 77, seconds: 600, previousLevel: 3)
+            old.line = 7
+            try repo.store(old)
+            let restored = try repo.load()
+            XCTAssertEqual(restored.line, id == 36 ? 7 : 0)
+            XCTAssertEqual(restored.receipt?.stageID, id)
+            XCTAssertEqual(restored.receipt?.coins, 50)
+            XCTAssertTrue(restored.showingAfterword)
+        }
+    }
+
     private func directory() -> URL {
         let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: location) }

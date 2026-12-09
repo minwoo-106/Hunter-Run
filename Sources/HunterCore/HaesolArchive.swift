@@ -28,7 +28,7 @@ struct HaesolArchive: Codable {
     var difficulty = 0
     var line = 0
     var showingAfterword = false
-    var dialogueEdition: Int? = 2
+    var dialogueEdition: Int? = 3
     // 완료·이전 저장은 nil이어서 나중에 페이지를 늘려도 프롤로그가 다시 열리지 않는다.
     var prologuePage: Int? = 0
     var loadout: [String] = ["draw","orbit","knife"]
@@ -165,7 +165,15 @@ struct HaesolRepository {
                     let previousPages = [0, 1, 5, 6, 7, final.outro.count - 1]
                     state.line = previousPages.indices.contains(state.line) ? previousPages[state.line] : final.outro.count
                 }
-                state.dialogueEdition = 2
+            }
+            if (state.dialogueEdition ?? 1) < 3 {
+                // 개정 전 대화의 중간 쪽은 문맥이 달라졌다. 읽던 장면만 처음부터 보여 준다.
+                // 마지막 귀환은 원화 전환과 엔딩 카드의 쪽 번호가 그대로다.
+                if state.briefingStage != nil ||
+                    (state.showingAfterword && state.receipt != nil && state.receipt?.stageID != 36) {
+                    state.line = 0
+                }
+                state.dialogueEdition = 3
             }
             return state
         }

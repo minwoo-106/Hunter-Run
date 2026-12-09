@@ -2,6 +2,23 @@ import XCTest
 @testable import HunterCore
 
 final class HaesolCampaignTests: XCTestCase {
+    func testStageRadioUsesDistinctCallsAndRepliesThroughTheCampaign() throws {
+        var heard = Set<String>()
+        for stage in HaesolCampaign.stages {
+            for time in [45.0, 51.0, stage.duration - 110] {
+                if stage.id == 36 && time == stage.duration - 110 {
+                    XCTAssertNil(stage.fieldRadio(at: time))
+                    continue
+                }
+                let line = try XCTUnwrap(stage.fieldRadio(at: time))
+                XCTAssertFalse(line.text.isEmpty)
+                XCTAssertTrue(heard.insert(line.text).inserted, "중복 무전 · \(stage.id)번 작전")
+                XCTAssertEqual(stage.fieldRadio(at: time + 4.9), line)
+                XCTAssertNil(stage.fieldRadio(at: time + 5))
+            }
+        }
+    }
+
     func testFieldRadioUsesBattleTimeAndOnlyIntroducedCharacters() {
         for stage in HaesolCampaign.stages {
             XCTAssertNil(stage.fieldRadio(at: 0))
