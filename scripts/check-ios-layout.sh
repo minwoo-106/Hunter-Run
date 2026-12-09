@@ -27,7 +27,7 @@ if [ "${1:-}" = "growth-experience" ] || [ "${1:-}" = "haesol" ]; then
   UI_SCOPE=(-only-testing:HunterRunUITests/GrowthExperienceUITests -only-testing:HunterRunUITests/CombatReleaseUITests -only-testing:HunterRunUITests/HomeLayoutTests/testHomeFitsScreen)
 fi
 if [ "${1:-}" = "haesol" ]; then
-  UI_SCOPE+=(-only-testing:HunterRunUITests/HaesolSideUITests)
+  UI_SCOPE+=(-only-testing:HunterRunUITests/HaesolSideUITests -only-testing:HunterRunUITests/HomeLayoutTests/testStoryCursorChoicesAndLockedChapters)
 fi
 if [ "${1:-}" = "workout-v2" ]; then
   UI_SCOPE=(
