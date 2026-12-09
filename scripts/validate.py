@@ -1,5 +1,5 @@
 """Validate project inputs without requiring Apple SDKs."""
-import hashlib, json, pathlib, plistlib, struct, wave
+import hashlib, json, pathlib, plistlib, re, struct, wave
 root = pathlib.Path(__file__).resolve().parents[1]
 mission = json.loads((root / "Resources/mission.json").read_text(encoding="utf-8"))
 assert mission["schema"] == 1
@@ -196,7 +196,10 @@ for scene in scenes:
     for node in nodes.values():
         assert node['expression'] in expressions and node['text'].strip()
         if node.get('voiceKey'):
-            assert node['voiceKey'] in {clip['key'] for clip in character['clips']}
+            clip = next(c for c in character['clips'] if c['key'] == node['voiceKey'])
+            assert node['text'].split() == clip['text'].split(), f"녹음과 대사 불일치: {node['id']}"
+        for line in [node['text'], *(v['text'] for v in node.get('variants', [])), *(c['text'] for c in node.get('choices', []))]:
+            assert not re.search(r'(?<![A-Za-z0-9])[MR]\d{2}(?!\d)', line), f"대사에 장면 번호 노출: {node['id']}"
         if node.get('next'): assert node['next'] in nodes
         for choice in node.get('choices', []): assert choice['next'] in nodes and choice['text'].strip()
 for expression in expressions - {'calm'}:

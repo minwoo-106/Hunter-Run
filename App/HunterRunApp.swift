@@ -281,8 +281,8 @@ struct ActiveRunView: View {
                                 }
                                 if run.mode == .contract || run.mode == .gate {
                                     Text(model.movement == .running && model.signal == .good
-                                         ? "새 토벌 사건을 진행할 수 있어요. 평소 달리기 페이스를 유지해요."
-                                         : "새 토벌 사건은 조사로 전환될 수 있어요. 달리기 판정과 GPS 양호를 확인해주세요.")
+                                         ? "달리기와 위치 신호가 확인됐어요. 다음에 몬스터를 만나면 토벌할 수 있어요."
+                                         : "달리기가 감지되고 GPS 신호가 좋아야 새 토벌을 시작해요. 조건이 맞지 않으면 조사로 이어질 수 있어요.")
                                         .font(.caption).foregroundStyle(Theme.muted).accessibilityIdentifier("activity.combat-eligibility")
                                 }
                             }
