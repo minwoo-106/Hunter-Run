@@ -56,8 +56,50 @@ public struct HaesolWarningPath {
   }
 }
 
+/// 돌진 준비 시간에만 보이는 지면 먼지. 사격은 시전자 손의 빛과 실제 탄환으로 알린다.
+struct HaesolRushWarning {
+  let center: HaesolPoint
+  let length, width, angle, opacity: Double
+
+  init?(enemy: HaesolEnemy, time: Double, reduced: Bool, terrain: [HaesolTerrain] = []) {
+    guard enemy.kind != "mage", enemy.stunnedUntil <= time else { return nil }
+    let target: HaesolPoint
+    let remaining, windup: Double
+    if let pack = enemy.packRush {
+      target = pack.target
+      remaining = pack.starts - time
+      windup = 0.95
+    } else {
+      guard let aim = enemy.warningTarget, enemy.chargeUntil == 0 else { return nil }
+      target = aim
+      remaining = enemy.attackAt - time
+      windup = enemy.kind == "boss" ? 1.05 : 0.72
+    }
+    guard remaining > 0 else { return nil }
+    let start = enemy.position
+    let stop = terrain.lazy.filter(\.closed).compactMap {
+      $0.firstIntersection(from:start, to:target, margin:enemy.radius * 0.72)
+    }.min() ?? 1
+    length = start.distance(to:target) * stop
+    guard length > 1 else { return nil }
+    angle = atan2(target.y-start.y,target.x-start.x)
+    center = start.offset((target.x-start.x)*stop/2,(target.y-start.y)*stop/2)
+    width = (enemy.radius + 13) * 2
+    let progress = max(0, min(1, 1-remaining/windup))
+    opacity = reduced ? 0.69 : 0.46 + 0.36*progress
+  }
+
+  func intersects(_ viewport: CGRect) -> Bool {
+    let w = abs(cos(angle))*length + abs(sin(angle))*width
+    let h = abs(sin(angle))*length + abs(cos(angle))*width
+    return viewport.intersects(CGRect(x:center.x-w/2,y:center.y-h/2,width:w,height:h))
+  }
+}
+
 /// 셀 좌표와 크기는 전장 기준, 회전은 화면의 시계 방향이다.
 public struct HaesolCombatStamp: Codable {
+  public static let impactFieldSheet = 76
+  public static let combatCueSheet = 77
   public let sheet, frame: Int
   public let x, y, width, height, angle, opacity: Double
   public var whiteHeat: Bool? = nil
@@ -65,11 +107,27 @@ public struct HaesolCombatStamp: Codable {
   public var foreground: Bool? = nil
 }
 
+extension HaesolCombatStamp {
+  /// 장치 원화와 함께 구운 4×2 시트. 한 셀이 독립된 원화이고 시계는 위치·크기·잔광을 움직인다.
+  static func impactField(_ cell: Int, at point: HaesolPoint, width: Double, height: Double,
+                          angle: Double = 0, opacity: Double = 1) -> Self {
+    .init(sheet: impactFieldSheet, frame: cell, x: point.x, y: point.y, width: width, height: height,
+          angle: angle, opacity: opacity, foreground: true)
+  }
+
+  static func cue(_ cell:Int, at p:HaesolPoint, width:Double, height:Double,
+                  angle:Double = 0, opacity:Double = 1) -> Self {
+    .init(sheet:combatCueSheet,frame:cell,x:p.x,y:p.y,width:width,height:height,
+          angle:angle,opacity:opacity)
+  }
+}
+
 /// 사건의 현재 시각만으로 같은 그림을 복원한다. 피해 판정이나 전투 시계는 건드리지 않는다.
 public struct HaesolCombatVisual {
   private enum Art: Int { case slash, spark, fire, bolt, blast, crystal, moonBlade, stone, flameEdge, fireOrb, jet, sunCore, eruption, amber, dagger, hotMetal, knot, flameWave, groundEruption, steelDraw, knifeBreak, returnOrb, prism, vortex, wisp, fissure, fuse, lance, aegis, binding, stream, sunCut, spiral, sunKnife, sundial, moltenOrb, fault, furnace, lens, meteor, heatwave, hotGround, tornado, lion, roaringLion, maneWave, fieldFireA, fieldFireB, sunlight, solarCrown, wardShield, shieldShock, jadeArrow, jadeBurst, amethystComet, amethystBurst, lifePetals, lifeCrown }
   private enum Motion {
-    case cut, flyingBlade, orbit, link, impact, pillar, sigil, fireball, fan, omen, contact, pickup, splinter, rollingSun, wispShot, lionRun, roar, clash, quakeBed
+    case growth, escort, hostileBolt, bossTechnique
+    case swordWave, cut, flyingBlade, orbit, link, impact, pillar, sigil, fireball, fan, omen, contact, pickup, splinter, rollingSun, wispShot, lionRun, roar, clash, quakeBed
     case support(HaesolCompanion, hand: HaesolPoint)
   }
   private let motion: Motion
@@ -79,7 +137,12 @@ public struct HaesolCombatVisual {
 
   public init?(event: HaesolHit, technique: HaesolSkillEffect?) {
     switch event.kind {
+    case "bossTell","bossImpact": motion = .bossTechnique
+    case "level": motion = .growth
+    case "escort": motion = .escort
+    case "hostileBolt": motion = .hostileBolt
     case "draw", "echo", "duel", "afterimage": motion = .cut
+    case "scabbard", "breakout": motion = .swordWave
     case "crosswind": motion = .fan
     case "splitKnife": motion = .splinter
     case "worldRoll": motion = .rollingSun
@@ -111,6 +174,34 @@ public struct HaesolCombatVisual {
   public mutating func updatePath(from:HaesolPoint,to:HaesolPoint) {
     event.from = from
     event.to = to
+  }
+
+  /// 위협 표식은 적의 실제 예열·돌진 시계에 종속된다. 정지 화면에서도 같은 표식이 복원된다.
+  static func enemyCues(_ enemy:HaesolEnemy, time:Double, reduced:Bool) -> [HaesolCombatStamp] {
+    guard enemy.stunnedUntil <= time else { return [] }
+    let p = enemy.position
+    if let rush = enemy.packRush, time < rush.ends {
+      let a = atan2(rush.target.y-p.y,rush.target.x-p.x)
+      if time < rush.starts {
+        let push = reduced ? 0.65 : max(0,1-(rush.starts-time)/0.85)
+        let size = 13+11*push
+        let tell = p.offset(cos(a)*(enemy.radius+9),sin(a)*(enemy.radius+9))
+        return [.cue(6,at:tell,width:size*1.25,height:size,angle:a,opacity:0.60+0.38*push)]
+      }
+      let pulse = reduced ? 0.5 : (1-cos((time-rush.starts)*18))*0.5
+      let tail = p.offset(-cos(a)*(enemy.radius+13),-sin(a)*(enemy.radius+13))
+      let width = 36 + pulse*12
+      return [.cue(6,at:tail,width:width,height:width*0.65,angle:a,opacity:0.77)]
+    }
+    if let target = enemy.bossCastTarget ?? (enemy.kind == "mage" ? enemy.warningTarget : nil) {
+      let a = atan2(target.y-p.y,target.x-p.x)
+      let boss = enemy.bossCastTarget != nil
+      let glow = reduced ? 0.72 : max(0,min(1,1-(enemy.attackAt-time)/(boss ? 0.95 : 0.75)))
+      let width = (23+16*glow) * (boss ? 1.6 : 1)
+      return [.cue(7,at:p.offset(10*cos(a),-13+8*sin(a)),width:width,height:width,
+                   angle:reduced ? 0 : glow*0.42,opacity:0.62+0.38*glow)]
+    }
+    return []
   }
 
   public func sample(progress: Double, reduced: Bool) -> [HaesolCombatStamp] {
@@ -161,6 +252,65 @@ public struct HaesolCombatVisual {
       paint(.lens,point,width,at:phase,tilt:tilt,aspect:height/width,opacity:opacity)
     }
     switch motion {
+    case .bossTechnique:
+      return HaesolBossVisual.sample(event:event,progress:t,reduced:reduced)
+    case .growth:
+      let core = end.offset(0,-27)
+      if !reduced {
+        let angles = [-2.86,-2.04,-1.28,-0.50,0.28,1.20,2.05]
+        for (i,a) in angles.enumerated() {
+          let u = min(1,max(0,(t-Double(i%3)*0.04)/0.84))
+          guard u > 0 && u < 1 else { continue }
+          // 파편이 바깥으로 튄 뒤 몸 쪽으로 휜다. 지면으로 떨어지는 단계와 흡수가 구분된다.
+          let lift = sin(.pi*u), reach = 16*(1-u) + (39 + Double(i%3)*7)*lift
+          let p = core.offset(cos(a)*reach,16*(1-u) + sin(a)*reach*0.72 - 34*lift)
+          let size = 10 + 25*lift
+          stamps.append(.cue(2,at:p,width:size,height:size*1.15,angle:a+u*0.85,opacity:0.40+0.60*lift))
+        }
+      }
+      let glow = reduced ? 0.72 : 0.27+0.73*exp(-pow((t-0.73)/0.17,2))
+      stamps.append(.cue(3,at:core,width:44+28*glow,height:44+28*glow,opacity:glow*decay))
+    case .escort:
+      let size = reduced ? 61 : 48+17*sin(.pi*t)
+      let up = reduced ? 0 : 8*sin(.pi*t)
+      let p = end.offset(0,-31-up)
+      if !reduced {
+        stamps.append(.cue(4,at:p.offset(0,4),width:size*(1.05+0.24*t),height:size*(1.05+0.24*t),
+                           opacity:0.32*decay))
+      }
+      stamps.append(.cue(4,at:p,width:size,height:size,opacity:decay))
+    case .hostileBolt:
+      let point = along(t,height:0)
+      if !reduced && t > 0.05 {
+        let separation = min(15,start.distance(to:end)*t*0.5)
+        let wake = point.offset(-cos(direction)*separation,-sin(direction)*separation)
+        stamps.append(.cue(5,at:wake,width:34,height:18,angle:direction,opacity:0.36))
+      }
+      stamps.append(.cue(5,at:point,width:37,height:26,angle:direction))
+    case .swordWave:
+      let front = along(t, height: 12)
+      let open = reduced ? 1 : 0.6 + 0.4 * sin(min(1, t / 0.16) * .pi/2)
+      let bladeHeight = (42 + 2.15*r) * open
+      let bladeWidth = bladeHeight * (kind == "breakout" ? 1.48 : 1.24)
+      let blade = center(of:front,u:0.81,v:0.50,width:bladeWidth,height:bladeHeight,tilt:direction)
+      let fade = min(1, (1-t)*9)
+      if !reduced {
+        // 잔류 기류는 이미 검기가 지나온 거리 안에서만 뒤로 길어진다.
+        let wakeLength = min(start.distance(to:end)*t, bladeWidth*1.30)
+        if wakeLength > 2 {
+          let wakeCenter = front.offset(-cos(direction)*wakeLength*0.53,-sin(direction)*wakeLength*0.53)
+          stamps.append(.init(sheet:HaesolSolarSheet.iceTail.rawValue,frame:min(11,Int(t*12)),
+                              x:wakeCenter.x,y:wakeCenter.y,width:wakeLength,height:bladeHeight*0.64,
+                              angle:direction,opacity:0.82*fade,foreground:true))
+        }
+        if t < 0.25 {
+          let kick = t/0.25
+          let size = bladeHeight*(0.48+0.44*kick)
+          stamps.append(.impactField(1, at:start.offset(0,-12), width:size,height:size*0.84,
+                                     angle:direction,opacity:0.80*(1-kick)))
+        }
+      }
+      stamps.append(.impactField(0,at:blade,width:bladeWidth,height:bladeHeight,angle:direction,opacity:fade))
     case .support(let role, let hand):
       let target = role == .archer ? end.offset(0,-20) : end
       let dx = target.x-hand.x, dy = target.y-hand.y
@@ -567,17 +717,19 @@ public struct HaesolCombatVisual {
       }
     case .link:
       if flame {
-        let length = start.distance(to:end), burn = min(1,(1-t)*7)
-        if length > 1 {
-          paint(.flameEdge,along(0.5,height:15),length,at:0.50,tilt:direction,aspect:12/length,opacity:burn*0.83)
-        }
-        let knotPhase = reduced ? 0.52 : min(0.95,0.16 + 0.85*t)
-        paint(.binding,end.offset(0,-17),2.4*r,at:knotPhase,aspect:1.13,opacity:burn)
-        if !reduced {
-          paint(.vortex,end.offset(0,-8),2.2*r,at:0.4,tilt:-turn*2.2,aspect:0.51,opacity:burn)
-          if length > 1 {
-            let knot = along(min(1,turn*2.8),height:15)
-            paint(.hotMetal,knot,1.6*r,at:t,tilt:direction,opacity:burn,whiteHeat:true)
+        let close = reduced ? 1 : min(1,t/0.32)
+        let beat = reduced ? 0 : (1-cos(4 * .pi*t))*0.5
+        let width = max(42,r*2.45)*(1.35-0.39*close+0.08*beat)
+        stamps.append(.cue(0,at:end.offset(0,-18),width:width,height:width*(0.72+0.10*close),
+                           angle:reduced ? 0 : 0.42*(1-close)-0.16,opacity:decay))
+        if !reduced && start.distance(to:end) > 20 {
+          for i in 0..<3 {
+            let u = t*2.65 - Double(i)*0.24
+            guard u > 0 && u < 1 else { continue }
+            let arc = sin(.pi*u)
+            let p = along(u,height:18+arc*(15+Double(i)*6))
+            let size = 12+10*arc
+            stamps.append(.cue(1,at:p,width:size,height:size,angle:direction,opacity:0.92*arc))
           }
         }
       } else {
@@ -697,6 +849,23 @@ public struct HaesolCombatVisual {
       paint(.fire, center, 44, at: t < 0.85 ? 0.23 + t * 0.48 : t,
             tilt: direction + .pi / 2)
     case .contact:
+      if event.swordWaveContact == true {
+        let point = end.offset(0,-min(r,20))
+        let bloom = reduced ? 0.74 : 0.46 + 0.54*sin(min(1,t/0.27) * .pi/2)
+        let size = min(131,64 + 1.7*r) * bloom
+        let fade = min(1,(1-t)*1.8)
+        stamps.append(.impactField(1,at:point,width:size,height:size*0.96,
+                                   angle:direction + Double(event.id%5)*0.16,opacity:fade))
+        if !reduced {
+          for side in [-1.0,1.0] {
+            let a = direction + side*(0.54+0.28*Double(event.id%3))
+            let shard = point.offset(cos(a)*size*0.62*rush,sin(a)*size*0.62*rush)
+            paint(.spark,shard,size*(0.48-0.22*t),at:0.23+0.70*t,tilt:a,aspect:0.35,opacity:fade,
+                  foreground:true)
+          }
+        }
+        break
+      }
       let size = min(102, max(28, r * (kind == "knifeImpact" ? 3.6 : kind == "break" ? 2.9 : 2.22)))
       if kind == "knifeImpact" {
         // 바닥 사각형이 남는 착탄 그림 대신 중심 섬광과 진행 방향으로 튀는 파편을 분리한다.
@@ -779,7 +948,7 @@ extension HaesolCombatVisual {
       return [tile(flame ? .flare : .shard,end.offset(0,-12),size,size,a)]
     case "thread":
       let size = max(52,3*r)
-      return base() + [tile(flame ? .knot : .bind,end.offset(0,-16),size,size,0,fade,cell:cycle)]
+      return flame ? base() : base() + [tile(.bind,end.offset(0,-16),size,size,0,fade,cell:cycle)]
     case "crosswind" where flame && event.lifetime > 0.9:
       let front = max(1,min(span,HaesolFlameStream.length(at:t*event.lifetime)))
       let p = at(front/max(1,span)*0.5,12)

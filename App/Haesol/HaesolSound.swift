@@ -10,7 +10,6 @@ final class HaesolSound {
     private var effects: [String: [AVAudioPlayer]] = [:]
     private var last: [String: TimeInterval] = [:]
     private var sessionActive = false
-    private var nextReaction = 0.0
     var musicVolume: Float = 0.4 {
         didSet {
             let volume = musicVolume
@@ -35,14 +34,10 @@ final class HaesolSound {
             }
         }
     }
-    private struct Catalog: Decodable {
-        struct Clip: Decodable { let key: String; let text: String; let role: String }
-        let clips: [Clip]
-    }
-    private let clips: [Catalog.Clip] = {
+    private let storyVoices: HaesolStoryVoices? = {
         guard let url = Bundle.main.url(forResource: "character-audio", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode(Catalog.self, from: data).clips) ?? []
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(HaesolStoryVoices.self, from: data)
     }()
     private func url(_ key: String, _ ext: String) -> URL? {
         Bundle.main.url(forResource: key, withExtension: ext)
@@ -110,21 +105,13 @@ final class HaesolSound {
             if player.play() { last[key] = now }
         }
     }
-    func speak(_ line: HaesolLine, staging: HaesolStaging? = nil) {
+    func speak(_ line: HaesolLine) {
         let volume = voiceVolume
-        let exact = clips.first { $0.role == "haesol" && line.speaker == "해솔" && $0.text == line.text }?.key
-        let reaction = HaesolVoiceCue.reaction(to: line, staging: staging)
+        let recording = storyVoices?.recording(for: line)
         AudioWorker.shared.enqueue { [self] in
             stopVoice()
-            guard volume > 0 else { return }
-            let now = ProcessInfo.processInfo.systemUptime
-            if let exact {
-                playVoice(exact, volume: volume)
-                nextReaction = now + 3
-            } else if let reaction, now >= nextReaction {
-                playVoice(reaction.rawValue, volume: volume)
-                nextReaction = now + 5
-            }
+            guard volume > 0, let recording else { return }
+            playVoice(recording, volume: volume)
         }
     }
     private func playVoice(_ key: String, volume: Float) {

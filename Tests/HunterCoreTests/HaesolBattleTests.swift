@@ -33,6 +33,107 @@ final class HaesolBattleTests: XCTestCase {
       "markAngle": 0,
     ]
   }
+  private func mageFixture(count: Int = 1, stage: Int = 5) throws -> HaesolBattle {
+    let base = game(stage), p = base.player
+    return try fixture(base) { state in
+      state["enemies"] = (0..<count).map { i -> [String:Any] in
+        var e = enemy(800+i,"mage",p.offset(-180,Double(i)*4),hp:100)
+        e["attackAt"] = 0
+        return e
+      }
+      state["skills"] = [String:Int]()
+      state["terrain"] = []; state["stations"] = []; state["fieldDevices"] = []
+      state["nextSpawn"] = 2000; state["nextAlly"] = 2000
+    }
+  }
+
+  func testHostileShotCanBeDodgedAfterReleaseAndPersistsMidFlight() throws {
+    var run = try mageFixture()
+    let initialHP = run.hp
+    for _ in 0..<25 { run.advance(seconds:1.0/30,moveX:0,moveY:0) }
+    let shot = try XCTUnwrap(run.effects.first { $0.kind == "hostileBolt" })
+    XCTAssertEqual(shot.lifetime,0.75,accuracy:0.001)
+    XCTAssertEqual(run.hp,initialHP)
+    run.setPaused(true)
+    let paused = try encoded(run)
+    run.advance(seconds:0.23,moveX:1,moveY:1)
+    XCTAssertEqual(try encoded(run),paused)
+    var dodge = try JSONDecoder().decode(HaesolBattle.self,from:paused)
+    dodge.setPaused(false); run.setPaused(false)
+    for _ in 0..<27 {
+      dodge.advance(seconds:1.0/30,moveX:0,moveY:1)
+      run.advance(seconds:1.0/30,moveX:0,moveY:0)
+    }
+    XCTAssertEqual(dodge.hp,initialHP)
+    XCTAssertLessThan(run.hp,initialHP)
+    XCTAssertFalse(run.effects.contains { $0.kind == "hostileBolt" })
+    let postHit = run.hp
+    run.advance(seconds:0.2,moveX:0,moveY:0)
+    XCTAssertEqual(postHit,run.hp)
+  }
+
+  func testHostileShotRespectsWallParryCapacityAndVisualBudget() throws {
+    var run = try mageFixture(count:5)
+    for _ in 0..<25 { run.advance(seconds:1.0/30,moveX:0,moveY:0) }
+    let ids = run.effects.filter { $0.kind == "hostileBolt" }.map(\.id)
+    XCTAssertEqual(ids.count,3)
+    let p = run.player
+    var crowded = try fixture(run) { fields in
+      let marks = (0..<160).map { i in
+        ["id":7000+i,"kind":"hit","from":["x":p.x,"y":p.y],"to":["x":p.x,"y":p.y],
+         "radius":10,"damage":0,"remaining":1,"lifetime":1] as [String:Any]
+      }
+      fields["effects"] = (fields["effects"] as! [[String:Any]]) + marks
+    }
+    crowded.advance(seconds:1.0/30,moveX:0,moveY:0)
+    XCTAssertEqual(crowded.effects.filter { $0.kind == "hostileBolt" }.map(\.id),ids)
+    var blocked = try fixture(run) { fields in
+      fields["terrain"] = [["id":100,"kind":"wall","center":["x":p.x-80,"y":p.y],"width":18,"height":100,"closed":true,"warning":false,"nextChange":100]]
+    }
+    var reflected = try fixture(run) { fields in
+      fields["effects"] = (fields["effects"] as! [[String:Any]]).filter { ($0["id"] as? Int) == ids[0] }
+      fields["skills"] = ["guardblade":2]; fields["awakenings"] = ["guardblade":"mirror"]
+      fields["nextSkill"] = ["guardblade":2000]
+    }
+    var returns = 0
+    for _ in 0..<32 {
+      blocked.advance(seconds:1.0/30,moveX:0,moveY:0)
+      returns += reflected.advance(seconds:1.0/30,moveX:0,moveY:0).filter { $0.kind == "prismReturn" }.count
+    }
+    XCTAssertEqual(blocked.hp,run.hp)
+    XCTAssertFalse(blocked.effects.contains { $0.kind == "hostileBolt" })
+    XCTAssertEqual(reflected.hp,run.hp)
+    XCTAssertEqual(returns,1)
+  }
+
+  func testPackCommitsToParallelLanesThenRegroups() throws {
+    func pack(_ stage: Int) throws -> HaesolBattle {
+      let base = game(stage), p = base.player
+      return try fixture(base) { state in
+        state["elapsed"] = 75; state["nextPackRush"] = 75; state["nextSpawn"] = 2000; state["nextAlly"] = 2000
+        state["enemies"] = [-39.0,0,39].enumerated().map { i, y in enemy(800+i,"wolf",p.offset(-185,y),hp:100) }
+        state["skills"] = [String:Int](); state["terrain"] = []; state["fieldDevices"] = []; state["stations"] = []
+      }
+    }
+    var first = try pack(1)
+    first.advance(seconds:1.0/30,moveX:0,moveY:0)
+    XCTAssertTrue(first.enemies.allSatisfy { $0.packRush == nil })
+    var run = try pack(2)
+    let p = run.player, starts = run.enemies.map(\.position), initialHP = run.hp
+    run.advance(seconds:1.0/30,moveX:0,moveY:0)
+    let goals = run.enemies.compactMap { $0.packRush?.target }
+    XCTAssertEqual(goals.count,3)
+    let offsets = zip(goals,starts).map { $0.0.offset(-$0.1.x,-$0.1.y) }
+    XCTAssertTrue(offsets.allSatisfy { $0.distance(to:offsets[0]) < 0.001 })
+    for _ in 0..<20 { run.advance(seconds:1.0/30,moveX:0,moveY:1) }
+    XCTAssertEqual(run.enemies.map(\.position),starts)
+    run = try JSONDecoder().decode(HaesolBattle.self,from:encoded(run))
+    XCTAssertEqual(run.enemies.compactMap { $0.packRush?.target },goals)
+    for _ in 0..<48 { run.advance(seconds:1.0/30,moveX:0,moveY:1) }
+    XCTAssertEqual(run.hp,initialHP)
+    XCTAssertTrue(run.enemies.allSatisfy { $0.packRush == nil && $0.stunnedUntil > run.elapsed && $0.position.x > p.x })
+  }
+
   func testSolarReachAtContactAndAtMaximumDistance() throws {
     func run(_ skill:String, _ form:String?, _ level:Int, _ offsets:[(Double,Double)]) throws -> (HaesolBattle,[HaesolHit]) {
       let base = game(35,starter:skill)
@@ -280,6 +381,84 @@ final class HaesolBattleTests: XCTestCase {
     }
   }
 
+  private func bossEncounter(stage:Int, kind:String, distance:Double, attackAt:Double) throws -> HaesolBattle {
+    let base = game(stage)
+    var foe = enemy(880,kind,base.player.offset(-distance,0),hp:10000)
+    foe["speciesID"] = HaesolSpecies.select(stage:stage,kind:kind,roll:0,wave:1).index
+    foe["radius"] = kind == "boss" ? 34 : 29
+    foe["attackAt"] = attackAt
+    foe["pulseAt"] = 5
+    return try fixture(base) { state in
+      state["enemies"] = [foe]; state["skills"] = [String:Int]()
+      state["stations"] = []; state["fieldDevices"] = []; state["terrain"] = []
+      state["nextSpawn"] = 2000; state["nextAlly"] = 2000
+    }
+  }
+
+  func testBossApproachesDifferAndCommittedRushCanBeSidestepped() throws {
+    var flank = try bossEncounter(stage:1,kind:"boss",distance:145,attackAt:0.6)
+    let initial = flank.enemies[0].position
+    for _ in 0..<2 { flank.advance(seconds:0.25,moveX:0,moveY:0) }
+    XCTAssertGreaterThan(abs(flank.enemies[0].position.y-initial.y),23)
+    flank.advance(seconds:0.25,moveX:0,moveY:0)
+    let target = try XCTUnwrap(flank.enemies[0].warningTarget)
+    var still = flank
+    flank.advance(seconds:0.25,moveX:0,moveY:1)
+    XCTAssertEqual(flank.enemies[0].warningTarget,target)
+    for _ in 0..<9 {
+      still.advance(seconds:0.25,moveX:0,moveY:0)
+      flank.advance(seconds:0.25,moveX:0,moveY:1)
+    }
+    XCTAssertLessThan(still.hp,still.maxHP)
+    XCTAssertEqual(flank.hp,flank.maxHP)
+  }
+
+  func testBreakerCommitsToItsGroundAndLeavesRecoveryWindow() throws {
+    var run = try bossEncounter(stage:1,kind:"midboss",distance:90,attackAt:0)
+    run.advance(seconds:0.1,moveX:0,moveY:0)
+    let center = run.enemies[0].position
+    let warning = try XCTUnwrap(run.effects.first { $0.kind == "dangerZone" })
+    XCTAssertEqual(warning.to,center)
+    var still = run
+    for _ in 0..<7 {
+      run.advance(seconds:0.25,moveX:1,moveY:0)
+      still.advance(seconds:0.25,moveX:0,moveY:0)
+    }
+    XCTAssertEqual(run.enemies[0].position,center)
+    XCTAssertEqual(still.maxHP-still.hp,14,accuracy:0.001)
+    XCTAssertEqual(run.hp,run.maxHP)
+  }
+
+  func testCasterRetreatsThenLocksAnEvadeableFanAcrossResume() throws {
+    var run = try bossEncounter(stage:4,kind:"boss",distance:110,attackAt:0.6)
+    let origin = run.enemies[0].position
+    for _ in 0..<3 { run.advance(seconds:0.25,moveX:0,moveY:0) }
+    let caster = run.enemies[0]
+    XCTAssertLessThan(caster.position.x,origin.x-20)
+    XCTAssertEqual(caster.bossCastTarget,run.player)
+    XCTAssertNil(HaesolRushWarning(enemy:caster,time:run.elapsed,reduced:false))
+    XCTAssertFalse(HaesolCombatVisual.enemyCues(caster,time:run.elapsed,reduced:false).isEmpty)
+    run.setPaused(true)
+    run = try JSONDecoder().decode(HaesolBattle.self,from:encoded(run))
+    run.advance(seconds:0.25,moveX:1,moveY:0)
+    XCTAssertEqual(run.enemies[0].bossCastTarget,caster.bossCastTarget)
+    run.setPaused(false)
+    var still = run
+    for _ in 0..<4 {
+      run.advance(seconds:0.25,moveX:0,moveY:1)
+      still.advance(seconds:0.25,moveX:0,moveY:0)
+    }
+    let shots = run.effects.filter { $0.kind == "hostileBolt" }
+    XCTAssertEqual(shots.count,3)
+    XCTAssertEqual(Set(shots.map { $0.to.y }).count,3)
+    for _ in 0..<6 {
+      run.advance(seconds:0.25,moveX:0,moveY:1)
+      still.advance(seconds:0.25,moveX:0,moveY:0)
+    }
+    XCTAssertEqual(run.hp,run.maxHP)
+    XCTAssertLessThan(still.hp,still.maxHP)
+  }
+
   func testLateBossWarningsLockPositionsAndCancelOnDeath() throws {
     func encounter(_ stage: Int, weak: Bool) throws -> HaesolBattle {
       let base = game(stage)
@@ -326,6 +505,92 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertTrue(b.isFinalTargetDefeated)
     XCTAssertFalse(b.effects.contains { $0.kind == "dangerZone" || $0.kind == "eruption" })
     XCTAssertEqual(b.hp,b.maxHP)
+  }
+
+  private func signatureEncounter(species:Int, kind:String = "boss", ultimate:Bool = false) throws -> HaesolBattle {
+    let base = game()
+    var foe = enemy(880,kind,base.player.offset(-120,0),hp:10000)
+    foe["speciesID"] = species; foe["pulseAt"] = 0; foe["bossNextUltimate"] = ultimate
+    return try fixture(base) { state in
+      state["enemies"] = [foe]; state["skills"] = [String:Int]()
+      state["stations"] = []; state["fieldDevices"] = []; state["terrain"] = []
+      state["nextSpawn"] = 2000; state["nextAlly"] = 2000
+    }
+  }
+
+  func testEverySpawnableBossPlaysItsOwnTelegraphsBeforeEveryImpact() throws {
+    var roster: [Int:String] = [:]
+    for stage in 1...36 {
+      for kind in ["midboss","boss"] {
+        for wave in 1...2 { roster[HaesolSpecies.select(stage:stage,kind:kind,roll:0,wave:wave).index] = kind }
+      }
+    }
+    XCTAssertEqual(roster.count,22)
+    for (species,kind) in roster {
+      let kit = try XCTUnwrap(HaesolBossArsenal.loadout(speciesID:species))
+      for ultimate in [false,true] {
+        var b = try signatureEncounter(species:species,kind:kind,ultimate:ultimate)
+        let technique = ultimate ? kit.ultimate : kit.normal
+        let zones = technique.blasts(origin:b.enemies[0].position,target:b.player)
+        var warned = [Int:Double](), hit = Set<Int>(), eventIDs = Set<Int>()
+        for _ in 0..<100 {
+          b.advance(seconds:1.0/30,moveX:0,moveY:0)
+          for visual in b.effects where visual.bossSpeciesID == species && eventIDs.insert(visual.id).inserted {
+            XCTAssertEqual(visual.bossUltimate,ultimate)
+            let beat = try XCTUnwrap(visual.bossBeat)
+            XCTAssertEqual(visual.to,zones[beat].center)
+            XCTAssertEqual(visual.radius,zones[beat].radius)
+            XCTAssertEqual(visual.bossInnerRadius,zones[beat].innerRadius)
+            if visual.kind == "bossTell" {
+              XCTAssertNil(warned.updateValue(b.elapsed,forKey:beat))
+              XCTAssertEqual(b.announcement,(ultimate ? "필살기 · " : "보스 기술 · ") + technique.name)
+            } else {
+              XCTAssertEqual(visual.kind,"bossImpact")
+              let start = try XCTUnwrap(warned[beat])
+              XCTAssertGreaterThanOrEqual(b.elapsed-start,technique.windup-1.0/30-1e-7)
+              XCTAssertTrue(hit.insert(beat).inserted)
+            }
+          }
+        }
+        XCTAssertEqual(hit,Set(zones.indices),technique.name)
+        XCTAssertEqual(b.enemies[0].bossNextUltimate,!ultimate)
+      }
+    }
+  }
+
+  func testBossRingCenterIsSafeAndDelayedHitsSurvivePauseButCancelOnKill() throws {
+    var start = try signatureEncounter(species:47,ultimate:true)
+    start.advance(seconds:0.1,moveX:0,moveY:0)
+    let tell = try XCTUnwrap(start.effects.first { $0.kind == "bossTell" })
+    XCTAssertEqual(tell.to,start.player)
+    XCTAssertGreaterThan(try XCTUnwrap(tell.bossInnerRadius),0)
+    var rim = try fixture(start) { state in
+      let radius = (tell.radius + (tell.bossInnerRadius ?? 0))/2
+      state["player"] = ["x":tell.to.x+radius,"y":tell.to.y]
+    }
+    start.setPaused(true)
+    var safe = try JSONDecoder().decode(HaesolBattle.self,from:encoded(start))
+    safe.advance(seconds:0.25,moveX:1,moveY:0)
+    XCTAssertEqual(safe.elapsed,start.elapsed)
+    safe.setPaused(false)
+    for _ in 0..<6 {
+      safe.advance(seconds:0.25,moveX:0,moveY:0)
+      rim.advance(seconds:0.25,moveX:0,moveY:0)
+    }
+    XCTAssertEqual(safe.hp,safe.maxHP)
+    XCTAssertLessThan(rim.hp,rim.maxHP)
+    var finish = try fixture(start) { state in
+      state["paused"] = false
+      var foes = state["enemies"] as! [[String:Any]]
+      foes[0]["hp"] = 1; foes[0]["position"] = ["x":tell.to.x+45,"y":tell.to.y]
+      state["enemies"] = foes; state["skills"] = ["draw":1]; state["nextSkill"] = ["draw":0]
+    }
+    for _ in 0..<14 {
+      finish.advance(seconds:0.25,moveX:0,moveY:0)
+      XCTAssertFalse(finish.effects.contains { $0.bossSpeciesID == 47 })
+    }
+    XCTAssertTrue(finish.isFinalTargetDefeated)
+    XCTAssertEqual(finish.hp,finish.maxHP)
   }
   func testTimedOfficersAndExclusiveDrops() throws {
     for (stage, second, kind) in [(1,90,"elite"), (1,270,"midboss"), (1,540,"boss"),
@@ -679,7 +944,7 @@ final class HaesolBattleTests: XCTestCase {
     }
     active.restoreFlame(unlocked:true); active.restoreFlame(unlocked:true)
     XCTAssertEqual(active.awakenings,["draw":"echo","orbit":"ripple"])
-    XCTAssertEqual(HaesolBattle.awakeningGuide.count,13)
+    XCTAssertEqual(HaesolBattle.awakeningGuide.count,14)
     var choice = try fixture(base) {
       $0.removeValue(forKey: "invasion")
       $0["skills"]=["orbit":4]; $0["passives"]=["afterimage":1]; $0["stones"]=1
@@ -1216,7 +1481,7 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertEqual(try encoded(a), try encoded(b))
   }
   func testRunPassivesChangeContactDamageAndPickupAndOnlyTrainingSurvivesRestart() throws {
-    XCTAssertEqual(Set(HaesolBattle.skillIDs).count, 10)
+    XCTAssertEqual(Set(HaesolBattle.skillIDs).count, 11)
     XCTAssertEqual(Set(HaesolBattle.passiveIDs).count, 6)
     let start = game(20)
     var b = try fixture(start) { fields in
@@ -1422,6 +1687,93 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertEqual(escort.escortCount, 4)
     XCTAssertEqual(escort.outcome, "won")
   }
+  func testNewPatrolCanOfferScabbardOnTheFirstLevelUp() throws {
+    for seed in 1...48 {
+      let first = HaesolBattle(stageID: 1, difficulty: 0, availableSkills: HaesolProfile().skills,
+                               startingSkill: "draw", training: 0, seed: UInt64(seed))
+      var battle = try fixture(first) {
+        $0["xp"] = first.nextXP
+        $0["nextSpawn"] = 2000
+      }
+      battle.advance(seconds: 1.0/30, moveX: 0, moveY: 0)
+      if battle.cards.contains(where: { $0.id == "scabbard" }) {
+        battle.choose("scabbard")
+        XCTAssertEqual(battle.skills["scabbard"], 1)
+        XCTAssertEqual(battle.battleLevel, 2)
+        return
+      }
+    }
+    XCTFail("첫 레벨업 후보에서 검기를 받을 수 있어야 합니다.")
+  }
+
+  func testSavedSwordWavePassiveOffersKeepTheirOriginalPairing() throws {
+    var run = try fixture(game(1)) { state in
+      state["skills"] = ["scabbard": 3, "orbit": 2]
+      state["cards"] = [["id": "resonance", "title": "공명석 1단계", "detail": "파문 위력 · 검집 치기 → 팔방 격퇴"]]
+    }
+    run.restoreFlame(unlocked: false)
+    XCTAssertEqual(run.cards.first?.detail, "파문 위력 · 검기 → 삼중 검파")
+    XCTAssertEqual(run.skills["scabbard"], 3)
+  }
+
+  func testSwordWaveUsesLastFacingAndPiercesEachEnemyOnceDuringFlight() throws {
+    let base = game(1, starter: "scabbard")
+    var run = try fixture(base) { state in
+      state["terrain"] = []
+      state["nextSpawn"] = 2000
+      state["nextSkill"] = ["scabbard": 0.16]
+      state["enemies"] = [(0, -80), (0, -210), (0, 55), (85, -120), (0, -325)].enumerated().map { i, offset in
+        var foe = enemy(400 + i, "wolf", base.player.offset(Double(offset.0), Double(offset.1)), hp: 400)
+        foe["stunnedUntil"] = 100
+        return foe
+      }
+    }
+    // 위를 향한 뒤 조이스틱에서 손을 뗀다. 더 가까운 등 뒤의 적은 조준을 바꾸지 않는다.
+    run.advance(seconds: 1.0/30, moveX: 0, moveY: -1)
+    var hits: [HaesolHit] = []
+    for _ in 0..<5 { hits += run.advance(seconds: 1.0/30, moveX: 0, moveY: 0) }
+    let wave = try XCTUnwrap(hits.first { $0.kind == "scabbard" })
+    XCTAssertEqual(wave.from.x, wave.to.x, accuracy: 0.001)
+    XCTAssertEqual(wave.from.y - wave.to.y, 262, accuracy: 0.001)
+    XCTAssertEqual(run.enemies.map(\.hp), Array(repeating: 400, count: 5))
+    // 비행 도중 재개해도 다음 접촉과 중복 타격 방지가 보존된다.
+    for _ in 0..<4 { hits += run.advance(seconds: 1.0/30, moveX: 0, moveY: 0) }
+    XCTAssertLessThan(run.enemies[0].hp, 400)
+    XCTAssertEqual(run.enemies[1].hp, 400)
+    run = try JSONDecoder().decode(HaesolBattle.self, from: encoded(run))
+    for _ in 0..<17 { hits += run.advance(seconds: 1.0/30, moveX: 0, moveY: 0) }
+    let targets = hits.filter { $0.kind == "hit" }.compactMap(\.targetID)
+    XCTAssertEqual(targets, [400, 401])
+    let impacts = hits.filter { $0.swordWaveContact == true }
+    XCTAssertEqual(impacts.compactMap(\.targetID), targets)
+    for impact in impacts {
+      let victim = try XCTUnwrap(run.enemies.first { $0.id == impact.targetID })
+      XCTAssertEqual(impact.to, victim.position)
+    }
+    XCTAssertEqual(run.enemies[0].hp, run.enemies[1].hp)
+    XCTAssertEqual(Array(run.enemies.suffix(3)).map(\.hp), [400, 400, 400])
+    let art = try XCTUnwrap(HaesolCombatVisual(event: wave, technique: nil))
+    let first = try XCTUnwrap(art.sample(progress: 0.25, reduced: true).first)
+    let last = try XCTUnwrap(art.sample(progress: 0.75, reduced: true).first)
+    XCTAssertEqual(first.y - last.y, 131, accuracy: 0.001)
+  }
+
+  func testAwakenedSwordWaveBranchesAndKeepsStartingHeadingInEmptyField() throws {
+    let base = game(1, starter: "scabbard")
+    var run = try fixture(base) { state in
+      state["nextSpawn"] = 2000
+      state["skills"] = ["scabbard": 6]
+      state["awakenings"] = ["scabbard": "breakout"]
+      state["enemies"] = []
+    }
+    let hits = run.advance(seconds: 1.0/30, moveX: 0, moveY: 0)
+    let waves = hits.filter { $0.kind == "breakout" }
+    XCTAssertEqual(waves.count, 3)
+    let angles = waves.map { atan2($0.to.y - $0.from.y, $0.to.x - $0.from.x) * 180 / .pi }.sorted()
+    for (angle, expected) in zip(angles, [-28.0, 0, 28]) { XCTAssertEqual(angle, expected, accuracy: 0.001) }
+    XCTAssertTrue(waves.allSatisfy { abs($0.from.distance(to: $0.to) - 372) < 0.001 })
+  }
+
   func testAllWeaponsExecuteInRealBattleAndPersist() throws {
     for skill in HaesolBattle.skillIDs {
       let base = game(25, starter: skill)

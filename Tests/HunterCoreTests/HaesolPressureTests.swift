@@ -231,9 +231,12 @@ final class HaesolPressureTests: XCTestCase {
                               startingSkill: archive.startingSkill, training: archive.profile.powerRank,
                               seed: 39, speedTraining: archive.profile.speedRank)
     if legacy {
-      var state = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(battle)) as? [String:Any])
-      state.removeValue(forKey: "invasion")
-      battle = try JSONDecoder().decode(HaesolBattle.self, from: JSONSerialization.data(withJSONObject: state))
+      // 침공 기능 도입 전 481f680 엔진이 생성한 실제 초기 출격이다(1번, 시드 39).
+      let file = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/haesol-481f680-first-patrol-rank\(archive.profile.powerRank).json")
+      battle = try JSONDecoder().decode(HaesolBattle.self, from: Data(contentsOf:file))
+      XCTAssertEqual(battle.worldWidth, 2420)
+      XCTAssertNil(battle.stations)
       XCTAssertEqual(battle.skillCap, 4)
     }
     // 재료를 챙기려고 지나온 길을 되짚는다. 추격대가 남은 길로 진입할 때는 포위될 수 있다.

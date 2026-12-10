@@ -45,6 +45,17 @@ struct HaesolTactics: Codable {
     let kind: String
     let point: HaesolPoint
     let expires: Double
+    var ambushRemainder: Int?
+    var ambushKind: String?
+    var hint: String {
+      switch kind {
+      case "curse": return "다가가서 상자 조사"
+      case "rift": return "다가가서 봉쇄"
+      case "heal": return "다가가면 체력 회복"
+      case "freeze": return "다가가면 적 빙결"
+      default: return "다가가면 공격 가속"
+      }
+    }
     var label: String {
       switch kind {
       case "curse": return "저주 상자"

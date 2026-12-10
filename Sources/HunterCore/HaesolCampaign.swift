@@ -74,7 +74,7 @@ public struct HaesolProfile: Codable {
     public var hasSunrise: Bool { cleared.contains(24) }
 
     public var skills: [String] {
-        var result = ["draw", "orbit", "knife"]
+        var result = ["draw", "orbit", "knife", "scabbard"]
         if learned.contains("stake") { result.append("stake") }
         if cleared.contains(12) { result.append("crescent") }
         if learned.contains("smash") { result.append("smash") }

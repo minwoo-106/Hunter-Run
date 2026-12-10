@@ -148,14 +148,14 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
             else { sound.quiet() }
         }
     }
-    func storyPage(_ line: HaesolLine?, staging: HaesolStaging? = nil, tense: Bool = false) {
+    func storyPage(_ line: HaesolLine?, tense: Bool = false) {
         let score: HaesolScore = tense ? .tension : .story
         if overlayScore != score {
             overlayScore = score
             updateScore()
         }
         guard active, !audioInterrupted else { return }
-        if let line { sound.speak(line, staging: staging) } else { sound.finishPage() }
+        if let line { sound.speak(line) } else { sound.finishPage() }
     }
     func endStoryOverlay() {
         guard overlayScore != nil else { return }
@@ -219,7 +219,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     }
     private func playLine() {
         guard active, !audioInterrupted, dialogue.indices.contains(archive.line) else { return }
-        sound.speak(dialogue[archive.line], staging: stage.staging(after: screen == .afterword, at: archive.line))
+        sound.speak(dialogue[archive.line])
     }
     func turnPage() {
         guard screen == .briefing || screen == .afterword else { return }
@@ -283,6 +283,10 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     private func play(_ events: [HaesolHit]) {
         guard !events.isEmpty else { return }
         let kinds = Set(events.map(\.kind))
+        // 한 동작의 타격 지점이 여러 개여도 첫 충돌음만 재생한다.
+        if let impact = events.first(where:{ $0.kind == "bossImpact" && $0.bossBeat == 0 }) {
+            sound.effect(impact.bossUltimate == true ? "HSMeteorImpact" : "HSArmor")
+        }
         for role in HaesolCompanion.allCases where kinds.contains(role.skill) {
             switch role {
             case .warrior: sound.effect("HSPatrolGuard")
@@ -306,7 +310,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if kinds.contains("lionRoar") { sound.effect("HSVocalRoar") }
         else if !kinds.isDisjoint(with: ["lionCharge","lionFlank"]) { sound.effect("HSFlameLion") }
         if events.contains(where: { $0.kind == "echo" && $0.flame == true }) { sound.effect("HSSolarCut") }
-        else if !kinds.isDisjoint(with: ["draw","echo","duel","smash","crescent"]) { sound.effect("HSSlash") }
+        else if !kinds.isDisjoint(with: ["draw","echo","duel","smash","crescent","scabbard","breakout"]) { sound.effect("HSSlash") }
         else if !kinds.isDisjoint(with: ["orbit","twin","ripple","worldRoll"]) { sound.effect("HSOrbit") }
         else if !kinds.isDisjoint(with: ["knife","pursuit","splitKnife"]) || (kinds.contains("thread") && !burningKnot) { sound.effect("HSKnife") }
         else if kinds.contains("shutter") { sound.effect("HSStake") }

@@ -97,7 +97,7 @@ final class HaesolCampaignTests: XCTestCase {
 
     func testReplayEconomyAndTrainingReachEndingWithoutDeadEnds() throws {
         var profile = HaesolProfile()
-        XCTAssertEqual(profile.skills, ["draw", "orbit", "knife"])
+        XCTAssertEqual(profile.skills, ["draw", "orbit", "knife", "scabbard"])
         XCTAssertFalse(profile.train("power"))
         XCTAssertFalse(profile.train("stake"))
         var replays = 0
@@ -129,7 +129,7 @@ final class HaesolCampaignTests: XCTestCase {
         }
         XCTAssertTrue((24...36).contains(replays))
         XCTAssertEqual(profile.cleared.count, 36)
-        XCTAssertEqual(Set(profile.skills).count, 10)
+        XCTAssertEqual(Set(profile.skills).count, 11)
         XCTAssertEqual(profile.powerRank, 3)
         XCTAssertEqual(profile.speedRank, 3)
         let beginning = HaesolCampaign.stages[0]

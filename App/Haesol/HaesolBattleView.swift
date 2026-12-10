@@ -320,78 +320,149 @@ import SwiftUI
 }
 
 private struct HaesolUpgradePanel: View {
+    private enum Selection: Equatable {
+        case card(String), automatic
+    }
+
     let battle: HaesolBattle
     let runtime: HaesolRuntime
     let pause: () -> Void
     let choose: (String) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selection: Selection?
+
+    private var confirmable: Bool {
+        switch selection {
+        case .card(let id): return battle.cards.contains { $0.id == id }
+        case .automatic: return battle.canAutoGrow
+        case nil: return false
+        }
+    }
+
+    private func confirm() {
+        guard confirmable, let pending = selection else { return }
+        selection = nil
+        switch pending {
+        case .card(let id): choose(id)
+        case .automatic: runtime.autoGrowth(true)
+        }
+    }
+
+    private var heading: String {
+        if battle.cards.first?.id.hasPrefix("curse.") == true { return "저주받은 상자" }
+        return battle.canAutoGrow ? "한계 돌파" : "전투 성장"
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(heading).font(.system(.title2, design: .serif).bold()).accessibilityAddTraits(.isHeader)
+            if !typeSize.isAccessibilitySize {
+                Text("Lv.\(battle.battleLevel)").font(.caption.monospacedDigit().bold())
+                    .foregroundStyle(.white.opacity(0.85)).accessibilityLabel("전투 레벨 \(battle.battleLevel)")
+            }
+            Spacer(minLength: 3)
+            if battle.canAutoGrow {
+                Button {
+                    selection = .automatic
+                } label: {
+                    toolLabel("이후 자동 성장", icon: selection == .automatic ? "checkmark.circle.fill" : "forward.end")
+                }
+                .accessibilityAddTraits(selection == .automatic ? .isSelected : [])
+                .accessibilityHint("확인을 누르면 이후 체력이 55% 미만일 때 회복하고 그 외에는 위력을 높입니다. 각성은 직접 선택합니다.")
+            } else if battle.canReroll {
+                Button {
+                    selection = nil
+                    runtime.rerollCards()
+                } label: {
+                    toolLabel("다시 뽑기 \(battle.rerollsLeft)", icon: "arrow.clockwise")
+                }.accessibilityIdentifier("haesol.reroll")
+            }
+            Button(action: pause) {
+                toolLabel("능력치·조합", icon: "list.bullet.rectangle")
+            }.accessibilityLabel("능력치와 각성 조합 확인").accessibilityIdentifier("haesol.pause")
+        }
+        .shadow(color: .black, radius: 2)
+    }
+
+    private func toolLabel(_ title: String, icon: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Label(title, systemImage: icon).fixedSize()
+            Image(systemName: icon).accessibilityLabel(title)
+        }
+        .font(.subheadline.bold())
+        .frame(minWidth: 44, minHeight: 44)
+    }
+
+    private var confirmButton: some View {
+        Button(action: confirm) {
+            Label("확인", systemImage: "checkmark")
+                .font(.headline.bold())
+                .frame(minWidth: 112, minHeight: 44)
+                .foregroundStyle(confirmable ? Color.black : .white.opacity(0.72))
+                .background(confirmable ? Color(red: 1, green: 0.79, blue: 0.44) : Color(white: 0.16), in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(confirmable ? 0.65 : 0.22)) }
+        }
+        .buttonStyle(.plain)
+        .disabled(!confirmable)
+        .accessibilityHint("고른 강화를 적용하고 전투를 계속합니다.")
+        .accessibilityIdentifier("haesol.growth.confirm")
+    }
+
+    private func cardButton(_ card: HaesolCard) -> some View {
+        let face = HaesolCardPresentation(card, in: battle)
+        let selected = selection == .card(card.id)
+        return Button { selection = .card(card.id) } label: {
+            HaesolUpgradeCard(face: face, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel([face.kind.rawValue, face.name, face.level, face.detail, face.connection, face.delta, face.warning]
+            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHint("카드를 고른 뒤 아래 확인을 눌러 적용하세요.")
+        .accessibilityIdentifier("haesol.card.\(card.id)")
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(790, max(1, geometry.size.width - 28))
-            let list = typeSize.isAccessibilitySize || width < 455
-            let columns = list ? 1 : min(battle.cards.count, typeSize >= .xxxLarge ? 2 : 3)
-            let grid = Array(repeating: GridItem(.flexible(), spacing: 11, alignment: .top), count: max(1, columns))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 12) {
-                        Text(battle.cards.first?.id.hasPrefix("curse.") == true ? "저주받은 상자" : battle.canAutoGrow ? "한계 돌파" : "전투 성장").font(.system(.title2, design: .serif).weight(.bold))
-                            .accessibilityAddTraits(.isHeader)
-                        if !typeSize.isAccessibilitySize {
-                            Text("Lv.\(battle.battleLevel)").font(.caption.monospacedDigit().bold())
-                                .foregroundStyle(.white.opacity(0.7)).accessibilityLabel("전투 레벨 \(battle.battleLevel)")
-                        }
-                        Spacer()
-                        if battle.canAutoGrow {
-                            Button("이후 자동 성장") { runtime.autoGrowth(true) }
-                                .accessibilityHint("체력이 55% 미만이면 회복하고 그 외에는 위력을 높입니다. 각성은 직접 선택합니다.")
-                        } else if battle.canReroll {
-                            Button { runtime.rerollCards() } label: {
-                                Label("다시 뽑기 \(battle.rerollsLeft)",systemImage:"arrow.clockwise")
-                            }.accessibilityIdentifier("haesol.reroll")
-                        }
-                        Button(action: pause) {
-                            ViewThatFits(in: .horizontal) {
-                                Label("능력치·조합", systemImage: "list.bullet.rectangle").fixedSize()
-                                Image(systemName: "list.bullet.rectangle")
-                            }.font(.subheadline.bold()).frame(minWidth: 44, minHeight: 44)
-                        }.accessibilityLabel("능력치와 각성 조합 확인").accessibilityIdentifier("haesol.pause")
-                    }
-                    LazyVGrid(columns: grid, alignment: .leading, spacing: 11) {
-                        ForEach(battle.cards) { card in
-                            let face = HaesolCardPresentation(card, in: battle)
-                            Button { choose(card.id) } label: {
-                                HaesolUpgradeCard(face: face, horizontal: list && !typeSize.isAccessibilitySize)
+            let width = max(1, min(688, geometry.size.width - 32))
+            let singleColumn = typeSize.isAccessibilitySize || width < 430
+            let limit = singleColumn ? 1 : (typeSize >= .xxxLarge ? 2 : 3)
+            let count = max(1, min(limit, battle.cards.count))
+            let deckWidth = min(width, CGFloat(count) * (singleColumn ? 350 : 205) + CGFloat(count - 1) * 10)
+            let cardWidth = (deckWidth - CGFloat(count - 1) * 10) / CGFloat(count)
+            VStack(spacing: 5) {
+                header
+                GeometryReader { space in
+                    ScrollView {
+                        Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 10) {
+                            ForEach(Array(stride(from: 0, to: battle.cards.count, by: count)), id: \.self) { start in
+                                GridRow {
+                                    ForEach(battle.cards[start..<min(start + count, battle.cards.count)]) { card in
+                                        cardButton(card).frame(width: cardWidth)
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel([face.kind.rawValue, face.name, face.level, face.detail, face.connection, face.delta, face.warning]
-                                .compactMap { $0 }.joined(separator: ", "))
-                            .accessibilityHint("선택하면 이번 출격에 적용합니다.")
-                            .accessibilityIdentifier("haesol.card.\(card.id)")
                         }
-                    }
-                    .frame(maxWidth: !list && columns < 3 ? CGFloat(columns) * 248 : .infinity)
-                    .frame(maxWidth: .infinity)
+                        .frame(width: deckWidth)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: space.size.height)
+                    }.scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(width: width)
-                .padding(.vertical, 7)
-                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                confirmButton
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .background {
-                LinearGradient(colors: [Color(red: 0.025, green: 0.04, blue: 0.075).opacity(0.91),
-                                        .black.opacity(0.90)], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-            }
+            .padding(.vertical, 7)
+            .frame(width: width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black.opacity(0.37).ignoresSafeArea())
             .foregroundStyle(.white)
+            .onChange(of: battle.cards.map(\.id)) { _, _ in selection = nil }
         }
     }
 }
 
 private struct HaesolUpgradeCard: View {
     let face: HaesolCardPresentation
-    let horizontal: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
+    let selected: Bool
 
     private var accent: Color {
         switch face.kind {
@@ -405,18 +476,16 @@ private struct HaesolUpgradeCard: View {
         }
     }
     private var art: some View {
-        Color.black.aspectRatio(2.15, contentMode: .fit)
+        Color(red: 0.035, green: 0.044, blue: 0.064).aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
-                Image(face.artwork).resizable().scaledToFill()
-                    .overlay(alignment: .bottom) {
-                        LinearGradient(colors: [.clear, .black.opacity(0.60)], startPoint: .top, endPoint: .bottom)
-                    }
+                Image(face.artwork).resizable().scaledToFit()
             }
             .clipped()
             .accessibilityHidden(true)
     }
     private var text: some View {
         VStack(alignment: .leading, spacing: 5) {
+            Text(face.kind.rawValue).font(.caption2.bold()).foregroundStyle(accent)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     Text(face.name).font(.system(.headline, design: .serif).weight(.bold)).fixedSize()
@@ -445,35 +514,29 @@ private struct HaesolUpgradeCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
     }
-    private var labeledArt: some View {
-        art.overlay(alignment: .bottomLeading) {
-            Text(face.kind.rawValue).font(.caption.weight(.bold)).foregroundStyle(accent)
-                .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Color.black.opacity(0.82)).padding(6)
-        }
-    }
     var body: some View {
-        Group {
-            if horizontal {
-                HStack(spacing: 0) { labeledArt.frame(width: 116); text }
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    if typeSize.isAccessibilitySize {
-                        // 큰 글씨에서도 그림이 가로 화면 한 장을 전부 차지하지 않도록 제한한다.
-                        art.frame(maxWidth: 235)
-                        Text(face.kind.rawValue).font(.caption.bold()).foregroundStyle(accent).padding([.top, .leading], 10)
-                    } else { labeledArt }
-                    text
-                }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            art
+            Rectangle().fill(accent.opacity(0.6)).frame(height: 1)
+            text
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(red: 0.042, green: 0.063, blue: 0.087))
         .overlay { Rectangle().strokeBorder(face.isIngredient ? Color.yellow.opacity(0.85) : accent.opacity(face.kind == .awakening ? 0.90 : 0.44), lineWidth: face.isIngredient ? 2 : 1) }
         .overlay {
             if face.kind == .awakening { Rectangle().inset(by: 3).stroke(accent.opacity(0.52), lineWidth: 1) }
         }
         .overlay { HaesolMetalCorners().stroke(accent, lineWidth: 2).padding(1).allowsHitTesting(false) }
+        .overlay {
+            if selected { Rectangle().strokeBorder(.white, lineWidth: 3) }
+        }
+        .overlay(alignment: .topTrailing) {
+            if selected {
+                Image(systemName: "checkmark.circle.fill")
+                    .symbolRenderingMode(.palette).foregroundStyle(.black, .white)
+                    .padding(6).accessibilityHidden(true)
+            }
+        }
         .contentShape(Rectangle())
     }
 }

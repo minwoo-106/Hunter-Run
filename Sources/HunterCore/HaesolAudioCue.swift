@@ -8,16 +8,12 @@ enum HaesolScore: String {
     case rank = "HSMusicRank"
 }
 
-enum HaesolVoiceCue: String, CaseIterable {
-    case oops = "HSVoiceOops", wonder = "HSVoiceWonder", laugh = "HSVoiceLaugh"
+struct HaesolStoryVoices: Decodable {
+    struct Clip: Decodable { let key: String; let text: String; let role: String }
+    let clips: [Clip]
 
-    static func reaction(to line: HaesolLine, staging: HaesolStaging?) -> Self? {
+    func recording(for line: HaesolLine) -> String? {
         guard line.speaker == "해솔" else { return nil }
-        if line.text.hasPrefix("어?") || line.text.contains(" 어?") || line.text.hasPrefix("어,") { return .wonder }
-        if line.text.hasPrefix("이런!") { return .oops }
-        if staging?.leftArt?.hasSuffix("Surprise") == true { return .wonder }
-        if staging?.leftArt?.hasSuffix("Warm") == true && line.text.contains("웃") { return .laugh }
-        if line.text.contains("와, 살았다") { return .laugh }
-        return nil
+        return clips.first { $0.role == "haesol" && $0.text == line.text }?.key
     }
 }

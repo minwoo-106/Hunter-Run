@@ -268,6 +268,7 @@ final class HaesolSideUITests: XCTestCase {
         for _ in 0..<8 {
             if offers.firstMatch.exists {
                 offers.firstMatch.tap()
+                app.buttons["haesol.growth.confirm"].tap()
                 continue
             }
             guard zone.waitForExistence(timeout: 1) else { continue }
@@ -314,13 +315,31 @@ final class HaesolSideUITests: XCTestCase {
         let card = app.buttons["haesol.card.draw"]
         XCTAssertTrue(card.waitForExistence(timeout: 6))
         XCTAssertTrue(card.isHittable)
+        let confirm = app.buttons["haesol.growth.confirm"]
+        XCTAssertFalse(confirm.isEnabled)
+        card.tap()
+        XCTAssertTrue(card.isSelected)
+        XCTAssertTrue(confirm.isEnabled)
         app.buttons["haesol.pause"].tap()
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["haesol.stats.level"].exists)
+        XCTAssertTrue(app.staticTexts["haesol.stats.rank.draw"].label.contains("1/"))
         resume.tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
-        capture("전투 성장 카드")
+        let other = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "haesol.card.", "haesol.card.draw")).firstMatch
+        XCTAssertTrue(other.isHittable)
+        other.tap()
+        XCTAssertTrue(other.isSelected)
         card.tap()
+        XCTAssertTrue(card.isSelected)
+        XCTAssertFalse(other.isSelected)
+        XCTAssertTrue(confirm.isHittable)
+        XCTAssertGreaterThan(confirm.frame.minY, card.frame.midY)
+        XCTAssertTrue(app.frame.contains(confirm.frame))
+        capture("전투 성장 카드 선택과 확인")
+        confirm.tap()
         XCTAssertFalse(card.exists)
+        app.buttons["haesol.pause"].tap()
+        XCTAssertTrue(app.staticTexts["haesol.stats.rank.draw"].label.contains("2/"))
     }
 }

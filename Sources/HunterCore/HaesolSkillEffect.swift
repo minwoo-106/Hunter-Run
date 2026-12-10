@@ -87,7 +87,7 @@ public struct HaesolSkillEffect {
   public let awakening: String?
 
   private static let owners: [String: String] = [
-    "echo": "draw", "duel": "draw",
+    "breakout": "scabbard", "echo": "draw", "duel": "draw",
     "twin": "orbit", "ripple": "orbit", "spiralBurn": "orbit",
     "lionCharge":"stake", "lionFlank":"stake", "lionClash":"stake", "lionRoar":"stake", "quakeBed":"smash",
     "splitKnife": "knife", "worldRoll": "crescent", "wispBolt": "lure", "wispImpact": "lure",

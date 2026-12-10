@@ -53,7 +53,7 @@ final class HaesolCardPresentationTests: XCTestCase {
 
     func testEveryOfferedTechniquePassiveAndAwakeningHasItsOwnIllustration() throws {
         let forms = ["echo", "ripple", "pursuit", "thread", "triangle", "chain", "crosswind",
-                     "moonpierce", "quake", "snare", "starfall", "mirror", "corona"]
+                     "moonpierce", "quake", "snare", "starfall", "mirror", "corona", "breakout"]
         let steel = starter()
         let flame = HaesolBattle(stageID: 7, difficulty: 0, availableSkills: HaesolBattle.skillIDs,
                                  startingSkill: "draw", training: 0, seed: 39)

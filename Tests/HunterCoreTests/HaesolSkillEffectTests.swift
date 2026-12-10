@@ -19,7 +19,7 @@ final class HaesolSkillEffectTests: XCTestCase {
   func testEveryAwakeningUsesItsOwnWeaponsRankForAllEmittedAttackKinds() throws {
     // 일부 각성은 기존 궤적의 추가 타격 또는 범위 변형으로 발생한다.
     let sameKind = ["moonpierce": "crescent", "mirror": "guardblade", "starfall": "sunpin", "corona": "sunset"]
-    let secondary = ["draw": ["echo"], "orbit":["ripple"], "knife":["thread","pursuit"],
+    let secondary = ["scabbard": ["breakout"], "draw": ["echo"], "orbit":["ripple"], "knife":["thread","pursuit"],
                      "stake":["triangle","chain"], "crescent":["crosswind"], "smash":["quake"],
                      "lure":["snare"]]
     var checked = Set<String>()

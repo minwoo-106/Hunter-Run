@@ -213,7 +213,7 @@ final class HaesolArsenalVisualTests: XCTestCase {
     let cases: [(String,HaesolSolarSheet)] = [
       ("draw",.ember),("echo",.ember),("orbit",.vortex),("ripple",.field),("knifeImpact",.flare),
       ("wispBolt",.tail),("splitKnife",.tail),("lionCharge",.tail),("lionFlank",.tail),("lionRoar",.rift),
-      ("crescent",.orb),("solarReturn",.orb),("worldRoll",.orb),("crosswind",.jet),("thread",.knot),
+      ("crescent",.orb),("solarReturn",.orb),("worldRoll",.orb),("crosswind",.jet),
       ("lure",.knot),("wispImpact",.flare),("snare",.flare),("smash",.rift),("quake",.rift),
       ("mark",.charge),("lanceFall",.charge),("sunpin",.focus),("sunLance",.focus),
       ("solarDrop",.tail),("sunset",.flare),("prismReturn",.shard)
@@ -233,6 +233,14 @@ final class HaesolArsenalVisualTests: XCTestCase {
       XCTAssertTrue(v.render(progress:1,reduced:false).isEmpty)
     }
     XCTAssertEqual(HaesolSolarSheet.iceTail.asset,"HSSunIceTail")
+    let knot = try visual("thread",to:origin.offset(176,35),radius:48)
+    for frame in 0..<12 {
+      let t = Double(frame)/12
+      XCTAssertTrue(knot.render(progress:t,reduced:false).allSatisfy {
+        $0.sheet == HaesolCombatStamp.combatCueSheet && [0,1].contains($0.frame)
+      })
+      XCTAssertEqual(knot.render(progress:t,reduced:true).map(\.frame),[0])
+    }
     for radius in [30.0,90,130,171] {
       for kind in ["mark","sunpin","sunLance"] {
         let v = try visual(kind,radius:radius)

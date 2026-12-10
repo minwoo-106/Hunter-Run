@@ -5,6 +5,38 @@ import CoreGraphics
 @testable import HunterCore
 
 final class HaesolCombatVisualTests: XCTestCase {
+  func testOnlyMeleeWindupsDisturbGroundAndClosedWallsClipTheLane() throws {
+    let origin = HaesolPoint(x:0,y:70), aim = origin.offset(200,0)
+    func enemy(_ kind: String) -> HaesolEnemy {
+      HaesolEnemy(id:6,kind:kind,position:origin,hp:60,maxHP:60,radius:15,
+                  warningTarget:aim,attackAt:1,chargeUntil:0,stunnedUntil:0,mark:0)
+    }
+    let mage = enemy("mage")
+    XCTAssertNil(HaesolRushWarning(enemy:mage,time:0.5,reduced:false))
+    XCTAssertEqual(HaesolCombatVisual.enemyCues(mage,time:0.5,reduced:false).first?.frame,7)
+    var guardEnemy = enemy("guard")
+    let wall = HaesolTerrain(id:1,kind:"shutter",center:origin.offset(100,0),width:20,height:180,closed:true)
+    let full = try XCTUnwrap(HaesolRushWarning(enemy:guardEnemy,time:0.5,reduced:false))
+    let clipped = try XCTUnwrap(HaesolRushWarning(enemy:guardEnemy,time:0.5,reduced:false,terrain:[wall]))
+    XCTAssertEqual(full.length,200)
+    XCTAssertEqual(full.width,56)
+    XCTAssertEqual(clipped.length,79.2,accuracy:0.001)
+    XCTAssertEqual(clipped.center.x,clipped.length/2,accuracy:0.001)
+    XCTAssertFalse(clipped.intersects(CGRect(x:110,y:40,width:10,height:10)))
+    XCTAssertTrue(full.intersects(CGRect(x:110,y:50,width:10,height:10)))
+    guardEnemy.chargeUntil = 1.7
+    XCTAssertNil(HaesolRushWarning(enemy:guardEnemy,time:1,reduced:false))
+    var wolf = enemy("wolf")
+    wolf.warningTarget = nil
+    wolf.packRush = .init(target:aim,starts:2,ends:3.15)
+    let early = try XCTUnwrap(HaesolRushWarning(enemy:wolf,time:1.1,reduced:true))
+    let late = try XCTUnwrap(HaesolRushWarning(enemy:wolf,time:1.9,reduced:true))
+    XCTAssertEqual(early.opacity,late.opacity)
+    XCTAssertNil(HaesolRushWarning(enemy:wolf,time:2,reduced:false))
+    wolf.stunnedUntil = 2
+    XCTAssertNil(HaesolRushWarning(enemy:wolf,time:1.5,reduced:false))
+  }
+
   func testWarningEntersViewportEvenWhileCasterIsOffscreen() {
     let visible = CGRect(x: 0, y: 0, width: 120, height: 80)
     let entering = HaesolWarningPath(source: .init(x: 350, y: 40), target: .init(x: 85, y: 40))
@@ -49,6 +81,12 @@ final class HaesolCombatVisualTests: XCTestCase {
           let stamps = motion.sample(progress: Double(step) / 20, reduced: reduced)
           XCTAssertLessThanOrEqual(stamps.count, 5)
           for stamp in stamps {
+            if kind == "thread" && stamp.sheet == HaesolCombatStamp.combatCueSheet {
+              XCTAssertTrue([0,1].contains(stamp.frame))
+              XCTAssertTrue(stamp.width > 0 && stamp.height > 0 && (0...1).contains(stamp.opacity))
+              if reduced { XCTAssertEqual(stamp.frame,0) }
+              continue
+            }
             let frameCount = (48...49).contains(stamp.sheet) ? 1 : (stamp.sheet >= 31 ? 4 : (stamp.sheet >= 17 ? 5 : 6))
             XCTAssertTrue((0...57).contains(stamp.sheet) && (0..<frameCount).contains(stamp.frame), kind)
             XCTAssertTrue(stamp.width > 0 && stamp.height > 0 && (0...1).contains(stamp.opacity), kind)
@@ -62,6 +100,80 @@ final class HaesolCombatVisualTests: XCTestCase {
     for separate in ["sunBeam", "sun", "knife","stake","triangle","chain","chainSpark","furnacePulse","furnaceBed"] {
       XCTAssertNil(visual(separate))
     }
+  }
+
+  func testKnotWrapsTheTargetWithoutStretchingArtworkAcrossTheGap() throws {
+    var visual = try XCTUnwrap(self.visual("thread"))
+    let target = HaesolPoint(x:220,y:75)
+    visual.updatePath(from:target.offset(-140,28),to:target)
+    for reduced in [true,false] {
+      for i in 0..<20 {
+        let parts = visual.render(progress:Double(i)/20,reduced:reduced)
+        let wrap = try XCTUnwrap(parts.first)
+        XCTAssertEqual(wrap.sheet,77)
+        XCTAssertEqual(wrap.frame,0)
+        XCTAssertEqual(wrap.x,target.x)
+        XCTAssertEqual(wrap.y,target.y-18)
+        XCTAssertTrue(parts.dropFirst().allSatisfy { $0.sheet == 77 && $0.frame == 1 && $0.width <= 22 })
+        if reduced { XCTAssertEqual(parts.count,1) }
+      }
+    }
+    let early = try XCTUnwrap(visual.render(progress:0,reduced:false).first)
+    let bound = try XCTUnwrap(visual.render(progress:0.4,reduced:false).first)
+    XCTAssertGreaterThan(early.width,bound.width)
+  }
+
+  func testPlayerCuesFollowThePlayerAndBoltSharesItsCollisionPosition() throws {
+    let target = HaesolPoint(x:320,y:140)
+    for (kind,core,particle) in [("level",3,2),("escort",4,4)] {
+      var visual = try XCTUnwrap(self.visual(kind))
+      visual.updatePath(from:.init(x:20,y:90),to:target)
+      let normal = visual.render(progress:0.45,reduced:false)
+      XCTAssertTrue(normal.contains { $0.frame == particle })
+      let focus = try XCTUnwrap(normal.last)
+      XCTAssertEqual(focus.sheet,77)
+      XCTAssertEqual(focus.frame,core)
+      XCTAssertEqual(focus.x,target.x)
+      XCTAssertEqual(visual.render(progress:0.45,reduced:true).count,1)
+      XCTAssertTrue(visual.render(progress:1,reduced:false).isEmpty)
+    }
+    let bolt = try XCTUnwrap(visual("hostileBolt"))
+    for reduced in [true,false] {
+      let head = try XCTUnwrap(bolt.render(progress:0.5,reduced:reduced).last)
+      XCTAssertEqual(head.sheet,77)
+      XCTAssertEqual(head.frame,5)
+      XCTAssertEqual(head.x,75,accuracy:0.01)
+      XCTAssertEqual(head.y,105,accuracy:0.01)
+    }
+  }
+
+  func testSwordWaveShowsLaunchAndTailThenResolvesTheActualContact() throws {
+    let wave = try XCTUnwrap(visual("scabbard"))
+    let atlas = HaesolCombatStamp.impactFieldSheet
+    let launch = wave.render(progress:0, reduced:false)
+    XCTAssertEqual(launch.filter { $0.sheet == atlas }.map(\.frame), [1,0])
+    let airborne = wave.render(progress:0.5, reduced:false)
+    XCTAssertEqual(airborne.map(\.sheet), [HaesolSolarSheet.iceTail.rawValue,atlas])
+    XCTAssertGreaterThan(airborne[1].height, launch.last!.height)
+    XCTAssertEqual(wave.render(progress:0.5,reduced:true).map(\.frame),[0])
+    XCTAssertTrue(wave.render(progress:1,reduced:false).isEmpty)
+
+    var event = HaesolHit(id:4,kind:"hit",from:.zero,to:.init(x:92,y:65),radius:14,
+                          damage:17,remaining:0.22,lifetime:0.22)
+    for kind in ["hit","kill","break"] {
+      event = HaesolHit(id:4,kind:kind,from:event.from,to:event.to,radius:14,
+                        damage:17,remaining:0.22,lifetime:0.22,swordWaveContact:true)
+      let contact = try XCTUnwrap(HaesolCombatVisual(event:event,technique:nil))
+      let reduced = contact.render(progress:0.3,reduced:true)
+      XCTAssertEqual(reduced.map(\.sheet),[atlas])
+      XCTAssertEqual(reduced.first?.frame,1)
+      XCTAssertEqual(reduced.first?.x,92)
+      XCTAssertEqual(reduced.first?.y,51)
+      XCTAssertLessThanOrEqual(contact.render(progress:0.3,reduced:false).count,3)
+    }
+    event.swordWaveContact = nil
+    XCTAssertFalse(try XCTUnwrap(HaesolCombatVisual(event:event,technique:nil))
+      .render(progress:0.3,reduced:false).contains { $0.sheet == atlas })
   }
 
   func testBladeTravelsToTargetAndMasteredDrawAddsSecondCut() throws {

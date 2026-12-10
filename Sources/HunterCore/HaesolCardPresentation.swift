@@ -112,6 +112,7 @@ extension HaesolBattle {
         case "draw": extra = number("사거리") { Self.drawReach($0) }
         case "orbit": extra = number("반경") { Self.orbitRadius($0, flame: hasFlame) }
         case "knife": extra = number("최대 투사체","개") { skillCap == 4 ? 1 : 1 + ($0 == 6 ? 4 : $0 / 2) }
+        case "scabbard": extra = number("검기 사거리") { Self.swordWaveReach($0) }
         case "stake": extra = number("돌진 거리") { 290 + 38 * $0 }
         case "crescent": extra = number("화염구 반경") { 18 + 4 * $0 }
         case "smash": extra = number("균열 길이") { 128 + 27 * $0 }

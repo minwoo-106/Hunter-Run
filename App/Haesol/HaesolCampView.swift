@@ -101,9 +101,7 @@ import SwiftUI
                                 }, back: { reading = nil }, skip: nil)
                     .task(id: page.index) {
                         if page.lines.indices.contains(page.index) {
-                            let staging = page.vignette?.staging(at: page.index)
-                                ?? (page.dayOff == nil ? page.stage.staging(after: page.after, at: page.index) : nil)
-                            runtime.storyPage(page.lines[page.index], staging: staging,
+                            runtime.storyPage(page.lines[page.index],
                                               tense: page.dayOff == nil && page.vignette == nil && page.stage.isSpecial && !page.after)
                         }
                     }
