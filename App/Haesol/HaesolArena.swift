@@ -115,6 +115,11 @@ extension HaesolPoint {
   private var fieldLayers: [SKSpriteNode] = []
   private var hostileCues: [Int:SKSpriteNode] = [:]
   private var effectOpacity: CGFloat = 0.85, allyOpacity: CGFloat = 0.65
+  private let atmosphere = HaesolStagePainter()
+  private var terrainFX = HaesolImpactTerrain()
+  private var performance = HaesolPerformance()
+  private let awakeningTitle = SKLabelNode(fontNamed:"AppleSDGothicNeo-Bold")
+  private var lastForms = [String:String]()
   private var shakeEnabled = true, bars = 1
   func readOptions() {
     let d = UserDefaults.standard
@@ -207,6 +212,15 @@ extension HaesolPoint {
   }
   private func setup(_ run: HaesolBattle) {
     world.removeAllChildren()
+    performance = HaesolPerformance()
+    terrainFX = HaesolImpactTerrain()
+    lastForms = run.awakenings
+    awakeningTitle.isHidden = true
+    awakeningTitle.text = nil
+    awakeningTitle.fontColor = gold
+    awakeningTitle.fontSize = 21
+    awakeningTitle.zPosition = 4015
+    world.addChild(awakeningTitle)
     indicators.removeAll()
     landmark = nil
     stationNodes.removeAll()
@@ -417,18 +431,46 @@ extension HaesolPoint {
     let windup = run.effects.last { $0.kind == "sunBeam" }
     let projection = self.viewport(viewport, reduced: reduced)
     let visible = projection.bounds(in: run)
+    performance.sample(run.player,time:run.elapsed,age:HaesolCampaign.stages[stageID-1].age,events:run.effects,reduced:reduced)
+    let light = HaesolAtmosphere.frame(run,visible:visible,pose:performance.pose,reduced:reduced,
+                                      strength:Double(effectOpacity),party:Double(allyOpacity))
+    let impacts = terrainFX.sample(run.effects,time:run.elapsed,visible:visible,reduced:reduced,
+                                   strength:Double(effectOpacity))
+    let site = run.tactics?.landmark
+    let scenery = HaesolDepth.sample(light,chapter:(run.stageID-1)/6+1,player:run.player,
+      terrain:run.terrain,rift:site?.kind == "rift" ? site?.point : nil,events:run.effects)
+    atmosphere.render(light,impacts:impacts,scenery:scenery,in:world)
     let halfX = visible.width / 2, halfY = visible.height / 2
     camera.setScale(projection.scale)
-    camera.position = CGPoint(x: visible.midX, y: -visible.midY)
+    camera.position = CGPoint(x: visible.midX + (shakeEnabled ? light.kick.x : 0),
+                              y: -visible.midY - (shakeEnabled ? light.kick.y : 0))
     shade.size = viewport
     let chargingShade = windup.map { (reduced ? 0.13 : 0.52) * sin((1 - $0.remaining / $0.lifetime) * 1.5) }
     let dispersingShade = sun.map { (reduced ? 0.08 : 0.27) * pow($0.remaining / $0.lifetime, 4) }
-    shade.alpha = chargingShade ?? dispersingShade ?? 0
+    shade.alpha = max(CGFloat(light.shade),chargingShade ?? dispersingShade ?? 0)
+    for piece in run.terrain where piece.kind != "shutter" {
+      guard let node = props[piece.id] else { continue }
+      let spot = light.lighting(piece.center)
+      node.color = spot.hue.tint
+      node.colorBlendFactor = min(0.32,spot.power*0.31)
+    }
     let bounds = CGRect(
       x: camera.position.x - halfX - 100, y: camera.position.y - halfY - 100,
       width: halfX * 2 + 200, height: halfY * 2 + 200)
     let player = run.player.arenaPoint
     life.position = CGPoint(x:player.x,y:player.y-8)
+    if run.awakenings != lastForms {
+      if let change = run.awakenings.first(where: { lastForms[$0.key] != $0.value }) {
+        awakeningTitle.text = HaesolBattle.skillName(change.value,hasFlame:run.hasFlame)
+      }
+      lastForms = run.awakenings
+    }
+    if let e = run.effects.last(where: { $0.kind == "awakening" }), awakeningTitle.text != nil {
+      let u = 1-e.remaining/e.lifetime
+      awakeningTitle.isHidden = false
+      awakeningTitle.alpha = min(1,(1-u)*5)
+      awakeningTitle.position = CGPoint(x:player.x,y:player.y+85+(reduced ? 0 : 18*u))
+    } else { awakeningTitle.isHidden = true }
     let ratio = max(0,min(1,run.hp/run.maxHP))
     fill.xScale = ratio
     fill.color = ratio < 0.25 ? .systemRed : ratio < 0.5 ? .systemYellow : .systemMint
@@ -466,12 +508,23 @@ extension HaesolPoint {
           feet,
           facing: (lastPlayer?.x ?? player.x) - player.x,
           time: run.elapsed + Double(i) * 0.2, stepping: moved && !reduced, reduced: reduced)
-        ally.supportPose(role, action: action, reduced: reduced)
+        ally.supportPose(role, action: action, time:run.elapsed, reduced: reduced)
+        ally.illuminate(light, hit: nil)
       }
       lastPlayer = player
       lastActorTime = run.elapsed
     }
     actor?.recoil(run.effects.last { $0.kind == "hurt" }, reduced: reduced)
+    actor?.perform(performance.pose,reduced:reduced)
+    actor?.illuminate(light, hit:nil, heroFlash:performance.pose.flash)
+    let crowded = run.enemies.lazy.filter { $0.position.squaredDistance(to:run.player) < 48*48 }.prefix(3).count >= 3
+    let glare = light.lighting(run.player.offset(0,-28)).power
+    let behindBoss = !reduced && run.enemies.contains {
+      $0.major && abs($0.position.x-run.player.x) < $0.radius*1.6+10 &&
+        abs($0.position.y-run.player.y-28) < $0.radius*2.1
+    }
+    let covered = behindBoss || impacts.contains { $0.opacity > 0.25 && $0.p.squaredDistance(to:run.player) < pow(0.42*$0.w+18,2) }
+    actor?.protectOutline(crowded:crowded,glare:glare,covered:covered)
     var enemyHits = [Int: HaesolHit]()
     for effect in run.effects where effect.kind == "hit" {
       if let target = effect.targetID { enemyHits[target] = effect }
@@ -575,11 +628,13 @@ extension HaesolPoint {
       let aim = enemy.bossCastTarget ?? enemy.warningTarget
       let facing = aim.map { enemy.position.x - $0.x }
         ?? previousX.map { Double($0) - enemy.position.x } ?? (enemy.position.x - run.player.x)
+      let impact = enemyHits[enemy.id]
+      let caught = !reduced && impact.map { $0.lifetime-$0.remaining < 0.043 } == true
       if advanced || previousX == nil || reduced {
         item.place(
           enemy.position.arenaPoint, facing: facing,
           time: run.elapsed + Double(enemy.id % 11),
-          stepping: !reduced && aim == nil && enemy.stunnedUntil <= run.elapsed, reduced: reduced)
+          stepping: !reduced && aim == nil && enemy.stunnedUntil <= run.elapsed, reduced: reduced, hold:caught)
       }
       if enemy.embedded > 0 {
         piercedEnemies.insert(enemy.id)
@@ -603,6 +658,8 @@ extension HaesolPoint {
         }
       }
       item.recoil(enemyHits[enemy.id], reduced: reduced)
+      item.enemyPose(enemy, effects:run.effects, time:run.elapsed, reduced:reduced)
+      item.illuminate(light, hit: enemyHits[enemy.id])
       let show = enemy.major || bars == 0 || (bars == 1 && run.elapsed - (enemy.hitAt ?? -5) < 0.85)
       let color: UIColor = enemy.kind == "elite" ? .systemPurple : enemy.major ? .systemOrange : .systemRed
       item.health(enemy.maxHP > 0 ? enemy.hp / enemy.maxHP : 0, visible: show, color: color)
@@ -989,9 +1046,66 @@ extension HaesolPoint {
   }
 }
 
+/// 정산과 저장은 먼저 완료하고 결과 화면의 빈 모서리에서만 짧게 마무리한다.
+struct HaesolReturnPose: UIViewRepresentable {
+  let age:Int
+  let won:Bool
+  func makeUIView(context:Context) -> SKView {
+    let view = SKView()
+    view.allowsTransparency = true
+    view.backgroundColor = .clear
+    view.preferredFramesPerSecond = 30
+    let scene = SKScene(size:CGSize(width:162,height:112))
+    scene.backgroundColor = .clear
+    scene.scaleMode = .aspectFit
+    let atlas = SKTexture(imageNamed:"HSMotion"+String(age))
+    let frames = (0..<12).map { i in
+      SKTexture(rect:CGRect(x:Double(i%4)/4,y:Double(2-i/4)/3,width:0.25,height:1.0/3),in:atlas)
+    }
+    let performer = FieldActor(texture:atlas,frames:frames,height:82,accent:nil,hero:true,stepOffset:0)
+    performer.node.position = CGPoint(x:65,y:12)
+    scene.addChild(performer.node)
+    var motion = HaesolPerformance()
+    let years = age, victory = won
+    let pose = SKAction.customAction(withDuration:1.4) { _, elapsed in
+      motion.sample(.zero,time:elapsed,age:years,events:[],reduced:false,ending:victory,progress:elapsed/1.4)
+      performer.recoil(nil,reduced:false)
+      performer.perform(motion.pose,reduced:false)
+    }
+    scene.run(.sequence([pose,.fadeOut(withDuration:0.26)])) { [weak view] in view?.presentScene(nil) }
+    view.presentScene(scene)
+    return view
+  }
+  func updateUIView(_ uiView:SKView,context:Context) {}
+}
+
 @MainActor private final class FieldActor {
+  // 광원 방향에 따라 원화의 밝기 경사와 외곽을 읽는다. 주변광이 없는 배우는 기본 셰이더를 쓴다.
+  private static let fireShader: SKShader = {
+    let shader = SKShader(source: """
+      void main() {
+        vec4 base = SKDefaultShading();
+        vec2 uv = v_tex_coord;
+        vec2 unit = (uv - a_region.xy) / a_region.zw;
+        vec2 stepUV = a_region.zw * 0.012;
+        vec2 probe = clamp(uv + stepUV * a_fire.xy, a_region.xy + stepUV, a_region.xy + a_region.zw - stepUV);
+        vec4 adjacent = texture2D(u_texture, probe);
+        float value = dot(base.rgb, vec3(0.299,0.587,0.114));
+        float crease = clamp(value - dot(adjacent.rgb, vec3(0.299,0.587,0.114)), 0.0, 0.45);
+        float side = smoothstep(-0.28,0.74,dot((unit-0.5)*2.0,a_fire.xy));
+        float relief = 0.08 + side * (0.26 + value*0.54) + crease*1.65;
+        vec3 warm = a_tint.rgb * relief * a_fire.z;
+        gl_FragColor = vec4(min(vec3(base.a),base.rgb + base.a*(warm + vec3(1.0,0.82,0.59)*a_fire.w)), base.a);
+      }
+      """)
+    shader.attributes = ["a_region", "a_fire", "a_tint"].map { SKAttribute(name: $0, type: .vectorFloat4) }
+    return shader
+  }()
   let node = SKNode()
   private let figure: SKSpriteNode
+  private var litTexture: SKTexture?
+  private let shadow: SKShapeNode
+  private var silhouette: SKSpriteNode?
   private var healthBar: SKSpriteNode?
   private let height: CGFloat
   private let idleTexture: SKTexture
@@ -1021,7 +1135,7 @@ extension HaesolPoint {
     let size = texture.size()
     idleSize = CGSize(width: height * size.width / max(1, size.height), height: height)
     figure = SKSpriteNode(texture: texture, size: idleSize)
-    let shadow = SKShapeNode(ellipseOf: CGSize(width: height * 0.44, height: height * 0.12))
+    shadow = SKShapeNode(ellipseOf: CGSize(width: height * 0.44, height: height * 0.12))
     shadow.fillColor = UIColor.black.withAlphaComponent(0.47)
     shadow.strokeColor = accent?.withAlphaComponent(0.8) ?? .clear
     shadow.lineWidth = 1
@@ -1031,10 +1145,11 @@ extension HaesolPoint {
     node.addChild(figure)
     display(nil)
   }
-  func place(_ point: CGPoint, facing: CGFloat, time: Double, stepping: Bool, reduced: Bool = false) {
+  func place(_ point: CGPoint, facing: CGFloat, time: Double, stepping: Bool, reduced: Bool = false, hold:Bool = false) {
     let distance = hypot(point.x - node.position.x, point.y - node.position.y)
     node.position = point
     node.zPosition = 100 - point.y
+    if hold { return }
     if abs(facing) > 0.04 { facingScale = facing > 0 ? 1 : -1 }
     if let gait {
       figure.xScale = facingScale
@@ -1061,10 +1176,116 @@ extension HaesolPoint {
     figure.position = CGPoint(x: 5 * amount, y: lift + 2 * abs(amount))
     figure.zRotation = -0.11 * amount
   }
-  func supportPose(_ role: HaesolCompanion, action: HaesolHit?, reduced: Bool) {
+  // 몬스터와 화염이 덮여도 해솔의 발 위치를 잃지 않게 한다. 적의 예고와 체력바보다 아래다.
+  func protectOutline(crowded:Bool,glare:Double,covered:Bool) {
+    guard covered || crowded || glare > 0.28 else { silhouette?.isHidden = true; return }
+    let top = silhouette ?? SKSpriteNode()
+    if top.parent == nil {
+      node.addChild(top)
+      silhouette = top
+      top.color = UIColor(red:1,green:0.79,blue:0.42,alpha:1)
+      top.colorBlendFactor = 0.1
+    }
+    top.isHidden = false
+    top.texture = figure.texture
+    top.anchorPoint = figure.anchorPoint
+    top.xScale = 1
+    top.size = CGSize(width:abs(figure.size.width),height:figure.size.height)
+    top.xScale = figure.xScale
+    top.position = figure.position
+    top.zRotation = figure.zRotation
+    top.warpGeometry = figure.warpGeometry
+    top.zPosition = 4010-node.zPosition
+    top.alpha = covered ? 0.96 : min(0.83,(crowded ? 0.55 : 0)+0.68*max(0,glare-0.28))
+  }
+  private static let kneelFrames: [SKTexture] = {
+    let atlas = SKTexture(imageNamed:"HSKneel")
+    return (0..<9).map { index in
+      SKTexture(rect:CGRect(x:CGFloat(index%3)/3,y:CGFloat(2-index/3)/3,width:1.0/3,height:1.0/3),in:atlas)
+    }
+  }()
+  func perform(_ pose:HeroPose, reduced:Bool) {
+    facingScale = pose.facing
+    if let cell = pose.kneel {
+      let side = height*0.98
+      figure.texture = Self.kneelFrames[cell]
+      figure.size = CGSize(width:side,height:side)
+      figure.anchorPoint = CGPoint(x:0.47,y:cell/3 == 1 ? 0.067 : 0.035)
+      figure.zRotation = -pose.angle*pose.facing
+      figure.warpGeometry = nil
+      displayed = -2
+      return
+    }
+    display(pose.frame)
+    figure.zRotation -= pose.angle*pose.facing
+    figure.position.y += pose.lift
+    if reduced { figure.warpGeometry = nil; return }
+    var grid = [SIMD2<Float>]()
+    grid.reserveCapacity(153)
+    for y in 0...8 {
+      for x in 0...16 { grid.append(pose.vertex(x:Double(x)/16,y:Double(y)/8)) }
+    }
+    figure.warpGeometry = SKWarpGeometryGrid(columns:16,rows:8,destinationPositions:grid)
+  }
+  func enemyPose(_ enemy:HaesolEnemy,effects:[HaesolHit],time:Double,reduced:Bool) {
+    guard !reduced else { return }
+    if enemy.major, let cast = effects.last(where: {
+      $0.targetID == enemy.id && ($0.kind == "bossTell" || $0.kind == "bossImpact")
+    }) {
+      let progress = 1-cast.remaining/cast.lifetime
+      let pull = cast.kind == "bossTell" ? -sin(progress*1.57) : 1.4*pow(1-progress,3)
+      figure.zRotation += pull*facingScale*0.115
+      figure.position.x -= pull*facingScale*height*0.08
+      figure.position.y += abs(pull)*height*0.055
+    } else if enemy.warningTarget != nil {
+      figure.zRotation -= 0.1*facingScale
+      figure.position.y += 1.5*sin(time*12)
+    } else if enemy.packRush != nil || enemy.chargeUntil > time {
+      figure.zRotation += 0.14*facingScale
+    } else if gait == .flight || gait == .hover {
+      figure.position.y += height*0.05*sin(time*4+Double(enemy.id%9))
+    }
+  }
+  func illuminate(_ light:HaesolAtmosphere, hit:HaesolHit?, heroFlash:Double = 0) {
+    let point = HaesolPoint(x:node.position.x,y:-node.position.y-height*0.42)
+    let sample = light.lighting(point)
+    let flash = light.reduced ? 0 : (hit.map { max(0,1-($0.lifetime-$0.remaining)/0.11)*0.36 } ?? heroFlash)*light.strength
+    shadow.position = CGPoint(x:-sample.dx*sample.power*height*0.14,y:sample.dy*sample.power*height*0.07)
+    shadow.xScale = 1+0.68*sample.power
+    shadow.zRotation = atan2(-sample.dy*0.4,abs(sample.dx)+0.2)*(sample.dx >= 0 ? 1 : -1)*sample.power
+    guard sample.power > 0.015 || flash > 0.01, let texture = figure.texture else {
+      if figure.shader != nil { figure.shader = nil }
+      return
+    }
+    if figure.shader == nil || texture !== litTexture {
+      figure.shader = Self.fireShader
+      let rect = texture.textureRect()
+      figure.setValue(SKAttributeValue(vectorFloat4: SIMD4(Float(rect.minX),Float(rect.minY),Float(rect.width),Float(rect.height))), forAttribute: "a_region")
+      litTexture = texture
+    }
+    let rgb = sample.hue.rgb
+    figure.setValue(SKAttributeValue(vectorFloat4:SIMD4(Float(rgb[0]),Float(rgb[1]),Float(rgb[2]),1)),forAttribute:"a_tint")
+    let facing = figure.xScale < 0 ? -1.0 : 1.0
+    figure.setValue(SKAttributeValue(vectorFloat4: SIMD4(Float(sample.dx*facing),Float(-sample.dy),Float(sample.power),Float(flash))), forAttribute: "a_fire")
+    if let hit {
+      let force = max(0, 1 - (hit.lifetime-hit.remaining)/0.15)
+      let dx = hit.to.x-hit.from.x, dy = hit.to.y-hit.from.y
+      let length = max(1,hypot(dx,dy))
+      figure.position.x += dx/length * 3.5 * force
+      figure.position.y -= dy/length * 4.5 * force
+    }
+  }
+  func supportPose(_ role: HaesolCompanion, action: HaesolHit?, time: Double, reduced: Bool) {
     figure.position = .zero
     figure.zRotation = 0
-    guard let action else { return }
+    guard let action else {
+      if !reduced && motion.frame(at:time,reduced:false) == nil {
+        let idle = role.idlePose(time:time)
+        figure.position.y = -idle.offset.y
+        figure.zRotation = -idle.rotation*facingScale
+      }
+      return
+    }
     let pose = role.supportPose(action: action,reduced: reduced)
     display(nil)
     if pose.usesActionArt {

@@ -442,6 +442,7 @@ private struct HaesolReportView: View {
     @ObservedObject var runtime: HaesolRuntime
     let openTraining: () -> Void
     @State private var details = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         if let data = runtime.archive.receipt {
             GeometryReader { g in
@@ -469,6 +470,12 @@ private struct HaesolReportView: View {
                             .background(LinearGradient(stops: [.init(color: .clear, location: 0.4),
                                                                .init(color: .black.opacity(0.82), location: 0.94)],
                                                        startPoint: .top, endPoint: .bottom))
+                    }.overlay(alignment:.bottomTrailing) {
+                        if !reduceMotion && (data.won || data.defeated == true) {
+                            HaesolReturnPose(age:runtime.stage.age,won:data.won)
+                                .frame(width: min(g.size.width*0.15,132),height:92)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         ScrollView {

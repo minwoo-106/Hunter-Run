@@ -236,8 +236,9 @@ import SpriteKit
       sprite.position = CGPoint(x: stamp.x, y: -stamp.y)
       sprite.zRotation = -stamp.angle
       sprite.alpha = stamp.opacity
-      if bossArt || stamp.sheet == HaesolCombatStamp.impactFieldSheet || stamp.sheet == HaesolCombatStamp.combatCueSheet {
-        // 은빛 검날의 어두운 몸체와 투명도를 보존해 밝은 바닥에서도 윤곽이 보인다.
+      let fireBed = stamp.sheet == HaesolSolarSheet.cyclone.rawValue || stamp.sheet == HaesolSolarSheet.cycloneLift.rawValue
+      if fireBed || bossArt || stamp.sheet == HaesolCombatStamp.impactFieldSheet || stamp.sheet == HaesolCombatStamp.combatCueSheet {
+        // 그을음과 검날의 어두운 부분을 보존해 밝은 바닥에서도 윤곽이 보인다.
         sprite.blendMode = .alpha
         sprite.colorBlendFactor = 0
       } else if stamp.sheet >= HaesolSolarSheet.steel.rawValue {

@@ -37,6 +37,14 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     var aiming: HaesolPoint?
     let sound = HaesolSound()
     var haptic = true
+    private var nextPulse = 0.0
+    private var nextLayer = 0.0
+    private func pulse(_ style:UIImpactFeedbackGenerator.FeedbackStyle, strong:Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard haptic, strong || now >= nextPulse else { return }
+        nextPulse = now + (strong ? 0.42 : 0.32)
+        UIImpactFeedbackGenerator(style:style).impactOccurred()
+    }
     private var nextHUD = 0.0
     private var nextSave = 0.0
     private var active = true
@@ -278,7 +286,11 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if let forms = copy.battle?.awakenings.values {
             copy.discoveredAwakenings = (copy.discoveredAwakenings ?? []).union(forms)
         }
-        if commit(copy) { sound.effect("HSReward") }
+        if commit(copy) {
+            if copy.battle?.awakenings.count != run.awakenings.count {
+                sound.effect("HSAscend"); pulse(.medium,strong:true)
+            } else { sound.effect("HSReward") }
+        }
     }
     private func play(_ events: [HaesolHit]) {
         guard !events.isEmpty else { return }
@@ -298,7 +310,25 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if !kinds.isDisjoint(with: ["salvage", "fieldMagnet"]) { sound.effect("HSFieldCoin") }
         if kinds.contains("fieldChest") { sound.effect("HSReward") }
         if kinds.contains("sunBeam") { sound.effect("HSSunrise") }
-        if kinds.contains("sun"), haptic { UIImpactFeedbackGenerator(style: .heavy).impactOccurred() }
+        let now = ProcessInfo.processInfo.systemUptime
+        let bossDown = events.contains { $0.fallenBoss == true }
+        if bossDown { sound.effect("HSCollapse") }
+        if kinds.contains("sun") || bossDown { pulse(.heavy,strong:true) }
+        else if kinds.contains("hurt") { pulse(.rigid) }
+        else if !kinds.isDisjoint(with:["sunset","lionClash","awakening","echo"]) { pulse(.medium) }
+        else if kinds.contains("draw") { pulse(.light) }
+        if kinds.contains("awakening") { sound.effect("HSAscend") }
+        if now >= nextLayer && !bossDown && !kinds.contains("sun") {
+            let variant = String((events.first?.id ?? 0)%3)
+            var layer:String?
+            if !kinds.isDisjoint(with:["hurt","break","quakeBed","bossImpact","sunset"]) { layer = "HSFracture" }
+            else if !kinds.isDisjoint(with:["crosswind","worldRoll","crescent","lionFlank","ripple"]) { layer = "HSCinder" }
+            else if !kinds.isDisjoint(with:["draw","guardblade","breakout","prismReturn","echo"]) { layer = "HSEdge" }
+            if let layer {
+                sound.effect(layer+variant)
+                nextLayer = now+0.21
+            }
+        }
         if kinds.contains("break") { sound.effect("HSArmor") }
         else if kinds.contains("kill") { sound.effect("HSCrit") }
         else if kinds.contains("hit") { sound.effect("HSHit") }
