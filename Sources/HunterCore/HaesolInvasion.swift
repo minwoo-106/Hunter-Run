@@ -149,6 +149,22 @@ public enum HaesolGait: Int, CaseIterable {
           dx = sin(cycle) * middle * length * foot + beat * y * 0.015
           dy = max(0, cos(cycle)) * foot * 0.067 + side * beat * y * 0.022
         }
+        // 왼쪽이 머리인 원화에서 꼬리, 날개 끝, 견갑은 몸통의 움직임을 뒤따른다.
+        let tail = max(0, side) * max(0, 1 - abs(y - 0.55) * 2)
+        switch self {
+        case .gallop:
+          dy += tail * 0.085 * sin(phase - 1.2)
+          dx -= tail * 0.032 * cos(phase)
+        case .flight:
+          dy += 0.085 * side * side * y * sin(phase - 1.1)
+        case .heavy:
+          dy -= 0.038 * y * pow(max(0, cos(2 * phase - 0.4)), 3)
+          dx += side * y * 0.018 * sin(phase - 0.7)
+        case .scuttle:
+          dy += abs(side) * 0.035 * sin(phase * 2 + side) * y
+        case .hover:
+          dx += 0.033 * sin(phase - 1.3 + side * 3) * (1 - y)
+        }
         result.append(.init(x + dx, y + dy))
       }
     }

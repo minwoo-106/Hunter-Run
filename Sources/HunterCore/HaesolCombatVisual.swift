@@ -900,6 +900,7 @@ public struct HaesolCombatVisual {
 /// 4열 3행으로 구운 효과. 고정된 셀 순서로 일시정지와 재개 시 같은 프레임을 쓴다.
 public enum HaesolSolarSheet: Int, CaseIterable {
   case steel = 59, ember, wheel, vortex, field, jet, orb, iceTail, tail, flare, shard, knot, bind, rift, charge, focus, dawn
+  case cyclone = 81, cycloneLift, refraction
   public var asset: String { "HSSun" + String(describing:self).prefix(1).uppercased() + String(describing:self).dropFirst() }
 }
 
@@ -926,7 +927,12 @@ extension HaesolCombatVisual {
       return tile(flame ? .tail : .iceTail,center,width,height,a,fade,cell:cycle)
     }
     func base() -> [HaesolCombatStamp] { sample(progress:t,reduced:false) }
+    func prism() -> HaesolCombatStamp {
+      tile(.refraction,at(0.5),max(1,span),r*8,a,fade)
+    }
     switch event.kind {
+    case "guardblade" where form == "mirror" && event.damage == 0:
+      return [prism()]
     case "draw","echo","duel","afterimage":
       let width = max(1,span+2*r)
       let height = max(width*0.56,r*4.6)
@@ -934,8 +940,11 @@ extension HaesolCombatVisual {
       return [tile(flame ? .ember : .steel,center,width*1.43,height,a)]
     case "orbit","twin","ripple":
       if flame && event.kind == "ripple" {
-        return [tile(.field,end,2.24*r,2.24*r,t*2 * .pi,0.81,cell:cycle)]
-          + base().filter { $0.sheet != 46 && $0.sheet != 47 }
+        // 지면의 열기는 느리게, 불길은 같은 자리에서 두 차례 치솟는다.
+        let step = Int(t*48)%24
+        return [tile(.field,end,2.10*r,2.10*r,0,0.11,cell:0),
+                tile(step < 12 ? .cyclone : .cycloneLift,end.offset(0,-0.20*r),
+                     2.24*r,2.56*r,0,1,cell:step%12)]
       }
       return [tile(flame ? .vortex : .wheel,end,2.52*r,2.52*r)]
     case "mark","lanceFall","sunpin","sunLance":
@@ -976,7 +985,7 @@ extension HaesolCombatVisual {
     case "wispBolt","splitKnife":
       return [wake(at(t,16),event.kind == "wispBolt" ? 62 : 108,39)] + base()
     case "prismReturn":
-      return base() + [tile(.shard,end,5*r,5*r,a)]
+      return [prism(),tile(.shard,start,4*r,4*r,-a),tile(.shard,end,5*r,5*r,a)]
     default: return base()
     }
   }

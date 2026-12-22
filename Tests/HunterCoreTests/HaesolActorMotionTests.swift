@@ -2,6 +2,49 @@ import XCTest
 @testable import HunterCore
 
 final class HaesolActorMotionTests: XCTestCase {
+    func testSunLeapWhileRunningAndDefeatLanding() {
+        for age in [22,25,28] {
+            var motion = HaesolPerformance()
+            motion.sample(.zero,time:0,age:age,events:[],reduced:false)
+            let beam = HaesolHit(id:1,kind:"sunBeam",from:.zero,to:.zero,radius:1134,damage:0,remaining:0.1,lifetime:0.46)
+            motion.sample(.init(x:4,y:0),time:0.03,age:age,events:[beam],reduced:false)
+            XCTAssertTrue(motion.pose.moving)
+            XCTAssertEqual(motion.pose.frame,9)
+            XCTAssertGreaterThan(motion.pose.lift,20)
+            for (step,u) in [0.2,0.4,1.0].enumerated() {
+                motion.sample(.zero,time:u,age:age,events:[],reduced:false,ending:false,progress:u)
+                XCTAssertEqual(motion.pose.kneel,age-22+step)
+            }
+            motion.sample(.zero,time:2,age:age,events:[beam],reduced:true)
+            XCTAssertEqual(motion.pose.lift,0)
+            XCTAssertNil(motion.pose.kneel)
+        }
+    }
+    func testFireballLightsTheFacingSideAndReturnsAlongItsActualPath() {
+        var orb = HaesolHit(id:1, kind:"crescent", from:.zero, to:.init(x:160,y:0),
+                            radius:20, damage:1, remaining:0.8, lifetime:1)
+        let target = HaesolPoint(x:80,y:-20)
+        let outward = FieldIllumination(orb:orb,sun:nil,strength:1)
+        XCTAssertLessThan(outward.sample(at:target).dx,0)
+        orb.remaining = 0.4
+        let inward = FieldIllumination(orb:orb,sun:nil,strength:1)
+        XCTAssertGreaterThan(inward.sample(at:target).dx,0)
+        XCTAssertEqual(outward.sample(at:target).power,inward.sample(at:target).power,accuracy:0.00001)
+        XCTAssertEqual(inward.sample(at:target.offset(500,0)).power,0)
+        XCTAssertEqual(FieldIllumination(orb:orb,sun:nil,strength:0).sample(at:target).power,0)
+    }
+
+    func testSunlightCrossesTheCrowdAndFadesWithTheExplosion() {
+        var sun = HaesolHit(id:1,kind:"sun",from:.zero,to:.zero,radius:380,damage:60,remaining:1.4,lifetime:1.5)
+        let near = HaesolPoint(x:85,y:0), far = HaesolPoint(x:365,y:0)
+        var light = FieldIllumination(orb:nil,sun:sun,strength:1)
+        XCTAssertGreaterThan(light.sample(at:near).power,light.sample(at:far).power)
+        sun.remaining = 1.05
+        light = FieldIllumination(orb:nil,sun:sun,strength:1)
+        XCTAssertGreaterThan(light.sample(at:far).power,light.sample(at:near).power)
+        sun.remaining = 0
+        XCTAssertEqual(FieldIllumination(orb:nil,sun:sun,strength:1).sample(at:far).power,0)
+    }
     func testDifferentFootfallsAtSameSpeedAndNoExtraStepOnRedraw() {
         let cycle = HaesolActorMotion.cycleDistance(height: 64, hero: false)
         var first = HaesolActorMotion(offset: 0), second = HaesolActorMotion(offset: 0.5)

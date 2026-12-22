@@ -83,4 +83,44 @@ final class HaesolRadiantCutTests: XCTestCase {
       XCTAssertEqual(path.touches(foe),d < 22)
     }
   }
+
+  func testSweepVariesAcrossCastsAndSurvivesRestore() throws {
+    var run = try battle([(32,40),(-210,80),(245,115)])
+    var angles = Set<Int>()
+    for _ in 0..<4 {
+      let events = run.advance(seconds:0.1,moveX:0,moveY:0,viewport:field)
+      for e in events where e.kind == "guardblade" {
+        angles.insert(Int(atan2(e.to.y-e.from.y,e.to.x-e.from.x)*100))
+      }
+    }
+    run = try JSONDecoder().decode(HaesolBattle.self,from:JSONEncoder().encode(run))
+    for _ in 0..<55 {
+      let events = run.advance(seconds:0.1,moveX:0,moveY:0,viewport:field)
+      for e in events where e.kind == "guardblade" {
+        angles.insert(Int(atan2(e.to.y-e.from.y,e.to.x-e.from.x)*100))
+      }
+    }
+    XCTAssertGreaterThanOrEqual(angles.count,3)
+    for n in 0..<6 {
+      let rect = field.bounds(in:run)
+      for p in [run.player,HaesolPoint(x:rect.minX,y:rect.maxY),HaesolPoint(x:rect.minX,y:rect.minY)] {
+        let cut = HaesolRadiantCut(through:p,in:rect,rank:4,sweep:n)
+        XCTAssertLessThan(p.distanceToLine(cut.start,cut.end),0.001)
+        XCTAssertGreaterThan(cut.start.distance(to:cut.end),200)
+        for point in [cut.start,cut.end] {
+          XCTAssertTrue(HaesolRadiantCut.visible(point,in:rect.insetBy(dx:-0.001,dy:-0.001)))
+        }
+      }
+    }
+  }
+
+  func testPrismHasOwnCutBeforeAnyProjectile() throws {
+    var run = try battle([(0,60)])
+    let event = try XCTUnwrap(run.advance(seconds:0.1,moveX:0,moveY:0,viewport:field).first { $0.kind == "guardblade" })
+    let skill = HaesolSkillEffect(event:event.kind,skills:["guardblade":4],awakenings:["guardblade":"mirror"])
+    let art = try XCTUnwrap(HaesolCombatVisual(event:event,technique:skill))
+    let stamp = try XCTUnwrap(art.render(progress:0.3,reduced:false).first)
+    XCTAssertEqual(stamp.sheet,HaesolSolarSheet.refraction.rawValue)
+    XCTAssertEqual(stamp.width,event.from.distance(to:event.to),accuracy:0.001)
+  }
 }

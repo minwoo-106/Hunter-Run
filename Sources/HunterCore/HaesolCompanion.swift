@@ -14,6 +14,12 @@ public enum HaesolCompanion: Int, CaseIterable {
   /// 320px 액션 원화에는 활 끝과 방패를 담을 여백이 있다. 발은 정지 원화와 같은 위치이다.
   public static let actionArtHeightFactor = 1.25
 
+  public func idlePose(time: Double) -> HaesolSupportPose {
+    let phase = time*(3.0+0.21*Double(rawValue))+Double(rawValue)*1.63
+    return .init(facing:1,offset:.init(x:0,y:-0.68*(1+sin(phase))),
+                 rotation:0.022*cos(phase),usesActionArt:false)
+  }
+
   public var skill: String {
     switch self {
     case .warrior: return "allyShield"

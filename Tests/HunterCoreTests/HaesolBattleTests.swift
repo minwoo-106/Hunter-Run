@@ -1587,19 +1587,20 @@ final class HaesolBattleTests: XCTestCase {
   }
   func testSunriseExpandedEdgeAndAfterglowSurviveAResumeWithoutExtraDamage() throws {
     let base = game(25)
-    let target = base.player.offset(-270, 0)
+    // 폭발 바깥의 대조군도 일반 정리 거리(800) 안에 두어 피해 여부를 추적한다.
+    let target = base.player.offset(-410, 0)
     var battle = try fixture(base) {
       $0["nextSpawn"] = 2000
       $0["nextAlly"] = 2000
       $0["nextSkill"] = ["draw": 2000]
-      $0["enemies"] = [620.0, 959.0, 959.5].enumerated().map { index, distance in
+      $0["enemies"] = [620.0, 1148.0, 1148.5].enumerated().map { index, distance in
         var e = enemy(110 + index, "wolf", target.offset(distance, 0), hp: 1000)
         e["stunnedUntil"] = 2000.0
         return e
       }
     }
     let beam = try XCTUnwrap(battle.castSun(at: target).first)
-    XCTAssertEqual(beam.radius, 945)
+    XCTAssertEqual(beam.radius, 1134)
     for _ in 0..<8 { battle.advance(seconds: 1.0 / 30, moveX: 0, moveY: 0) }
     battle.setPaused(true)
     battle = try JSONDecoder().decode(HaesolBattle.self, from: encoded(battle))
@@ -1611,6 +1612,7 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertEqual(impact.radius, beam.radius)
     XCTAssertEqual(impact.lifetime, 2)
     let health = battle.enemies.map(\.hp)
+    guard health.count == 3 else { return XCTFail("폭발 안팎 비교 대상이 사라졌습니다.") }
     XCTAssertLessThan(health[0], 1000)
     XCTAssertEqual(health[0], health[1])
     XCTAssertEqual(health[2], 1000)
@@ -1625,15 +1627,15 @@ final class HaesolBattleTests: XCTestCase {
     let base = game(25)
     var battle = try fixture(base) {
       $0["nextSpawn"] = 2000
-      $0["enemies"] = [920.0, 990.0].enumerated().map { index, distance in
+      $0["enemies"] = [920.0, 990.0, 1190.0].enumerated().map { index, distance in
         enemy(110 + index, "wolf", base.player.offset(distance, 0), hp: 10)
       }
     }
     _ = battle.castSun(at: base.player)
     battle.advance(seconds: 1.0 / 30, moveX: 0, moveY: 0)
-    XCTAssertEqual(battle.enemies.map(\.id), [110])
+    XCTAssertEqual(battle.enemies.map(\.id), [110,111])
     for _ in 0..<16 { battle.advance(seconds: 1.0 / 30, moveX: 0, moveY: 0) }
-    XCTAssertEqual(battle.kills, 1)
+    XCTAssertEqual(battle.kills, 2)
     XCTAssertTrue(battle.enemies.isEmpty)
   }
 

@@ -66,13 +66,15 @@ struct HaesolRadiantCut {
     p.x >= rect.minX && p.x <= rect.maxX && p.y >= rect.minY && p.y <= rect.maxY
   }
 
-  init(through p: HaesolPoint, in rect: CGRect, rank: Int) {
+  init(through p: HaesolPoint, in rect: CGRect, rank: Int, sweep: Int = 0) {
     bounds = rect
     halfWidth = 10 + 2 * Double(rank)
-    let slope = tan(0.437)
-    // 좌상단이나 우하단에 몰린 표적은 반대 대각선을 써서 모서리 한 점으로 줄어들지 않게 한다.
-    let rising = min(p.x-rect.minX, (rect.maxY-p.y)/slope) + min(rect.maxX-p.x, (p.y-rect.minY)/slope)
-    let m = rising < min(rect.width, rect.height) * 0.5 ? slope : -slope
+    // 한쪽 구석에서 베기가 짧게 끊기면 같은 기울기의 반대 방향을 사용한다.
+    let angles = [-0.437, 1.19, 0.14, -1.32, 0.69, -0.91]
+    let slope = tan(angles[sweep % angles.count])
+    let top = slope > 0 ? p.y-rect.minY : rect.maxY-p.y
+    let span = min(p.x-rect.minX,top/abs(slope)) + min(rect.maxX-p.x,(rect.height-top)/abs(slope))
+    let m = span*hypot(1,slope) < min(rect.width,rect.height)*0.56 ? -slope : slope
     let left = max(rect.minX-p.x, ((m > 0 ? rect.minY : rect.maxY)-p.y)/m)
     let right = min(rect.maxX-p.x, ((m > 0 ? rect.maxY : rect.minY)-p.y)/m)
     start = p.offset(left, left*m)
@@ -190,6 +192,9 @@ public struct HaesolHit: Codable, Identifiable {
   public var swordWaveContact: Bool? = nil
   var knotAnchorID: Int? = nil
   var bossStrike: HaesolBossStrike?
+  var strikeSource: String?
+  var struckSpecies: Int?
+  var fallenBoss: Bool?
   public var bossSpeciesID: Int? { bossStrike?.speciesID }
   public var bossBeat: Int? { bossStrike?.beat }
   public var bossUltimate: Bool? { bossStrike?.ultimate }
@@ -398,6 +403,7 @@ public struct HaesolBattle: Codable {
   private var volleyTarget: Int?
   private static let orbitAuraRadius = 235.0
   private var orbitAuraID: Int?
+  private var radiantSweep: Int?
   private var orbitBurnDue: Double?
   private var lastRestPoint: HaesolPoint
 
@@ -620,14 +626,16 @@ extension HaesolBattle {
   private mutating func emit(
     _ kind: String, _ from: HaesolPoint, _ to: HaesolPoint, radius: Double, damage: Double = 0,
     life: Double = 0.24, targetID: Int? = nil, knotAnchorID: Int? = nil, swordWaveContact: Bool? = nil,
-    bossStrike: HaesolBossStrike? = nil
+    bossStrike: HaesolBossStrike? = nil, struckSpecies: Int? = nil
   ) {
     let id = identifier()
     effects.append(
       HaesolHit(
         id: id, kind: kind, from: from, to: to, radius: radius, damage: Int(damage.rounded()),
         remaining: life, lifetime: life, targetID: targetID, flame: hasFlame, swordWaveContact: swordWaveContact,
-        knotAnchorID: knotAnchorID, bossStrike: bossStrike))
+        knotAnchorID: knotAnchorID, bossStrike: bossStrike,
+        strikeSource: kind == "kill" || kind == "hit" || kind == "break" ? damageSource : nil,
+        struckSpecies: struckSpecies))
   }
   private func bound(_ point: HaesolPoint, margin: Double) -> HaesolPoint {
     .init(
@@ -670,7 +678,7 @@ extension HaesolBattle {
   }
   @discardableResult public mutating func castSun(at requested: HaesolPoint? = nil) -> [HaesolHit] {
     guard !paused, cards.isEmpty, outcome == "playing", sunReady else { return [] }
-    let blastRadius = 945.0
+    let blastRadius = 1134.0
     let aim: HaesolPoint
     if let requested, requested.x.isFinite, requested.y.isFinite {
       aim = requested
@@ -1654,7 +1662,8 @@ extension HaesolBattle {
     }
     if enemies[i].hp > 0 {
       emit("hit", source, enemy.position, radius: enemy.radius, damage: value,
-           life: swordWave ? 0.22 : 0.12, targetID: id, swordWaveContact: swordWave ? true : nil)
+           life: swordWave ? 0.22 : 0.12, targetID: id, swordWaveContact: swordWave ? true : nil,
+           struckSpecies: enemy.speciesID)
       return
     }
     kills += 1
@@ -1699,7 +1708,8 @@ extension HaesolBattle {
     }
     emit(
       normal ? "kill" : "break", source, enemy.position, radius: normal ? 17 : 48, damage: value,
-      life: normal ? 0.30 : 0.60, swordWaveContact: swordWave ? true : nil)
+      life: normal ? 0.30 : 0.60, swordWaveContact: swordWave ? true : nil, struckSpecies: enemy.speciesID)
+    if boss { effects[effects.count-1].fallenBoss = true }
     let worth = boss ? 18 : (normal ? 1 : 8)
     // 측면 병력의 결정과 일반 금화는 무리 단위로 지급해 증원이 급성장으로 이어지지 않게 한다.
     if invasion != nil {
@@ -2215,7 +2225,16 @@ extension HaesolBattle {
       case "guardblade":
         cooldown = 1.7
         guard let target, let field else { continue }
-        let cut = HaesolRadiantCut(through: target.position, in: field, rank: level)
+        let sweep = radiantSweep ?? 0
+        var anchor = target.position
+        if sweep % 2 == 1 && priority == nil {
+          // 외곽의 무리도 번갈아 노린다. 보스를 발견하면 우선권을 유지한다.
+          let angle = Double(sweep)*2.4
+          let focus = player.offset(cos(angle)*field.width*0.26,sin(angle)*field.height*0.32)
+          anchor = nearby.min { $0.position.squaredDistance(to:focus) < $1.position.squaredDistance(to:focus) }?.position ?? anchor
+        }
+        let cut = HaesolRadiantCut(through: anchor, in: field, rank: level, sweep: sweep)
+        radiantSweep = (sweep+1)%6
         emit("guardblade", cut.start, cut.end, radius: cut.halfWidth, life: 0.40)
         for enemy in nearby where cut.touches(enemy) {
           hit(enemy.id, damage: damage * 0.78, source: player)

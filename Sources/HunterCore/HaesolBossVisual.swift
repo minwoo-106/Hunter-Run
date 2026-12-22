@@ -23,6 +23,11 @@ public enum HaesolBossVisual {
     }
   }
 
+  static func illumination(_ species:Int?) -> StageHue {
+    guard let species, let row = surface(species)?.row else { return .danger }
+    return [StageHue.jade,.gold,.frost,.gold,.violet,.fire][row]
+  }
+
   public static func sample(event: HaesolHit, progress: Double, reduced: Bool) -> [HaesolCombatStamp] {
     guard (0..<1).contains(progress), let id = event.bossSpeciesID, let art = surface(id) else { return [] }
     let tell = event.kind == "bossTell"

@@ -209,7 +209,37 @@ final class HaesolArsenalVisualTests: XCTestCase {
       XCTAssertTrue(layers.filter { $0.sheet == 48 }.allSatisfy { $0.x == target.x && $0.angle == 0 })
     }
   }
+  func testFireBedAnchorsLightsAndLiftsSparksWithoutSpinning() throws {
+    let point = HaesolPoint(x:340,y:330)
+    var event = HaesolHit(id:10,kind:"ripple",from:point,to:point,radius:235,damage:0,remaining:1.8,lifetime:1.8,flame:true)
+    func lighting(_ t: Double) -> HaesolAtmosphere {
+      var env = HaesolAtmosphere(time:t,visible:CGRect(x:0,y:0,width:750,height:750),chapter:1,reduced:false,strength:1,party:1)
+      env.add(event,player:point)
+      return env
+    }
+    let start = lighting(0.1)
+    event.remaining = 0.6
+    let later = lighting(0.2)
+    XCTAssertEqual(start.lamps.count,3)
+    XCTAssertEqual(start.lamps.map(\.p),later.lamps.map(\.p))
+    XCTAssertTrue(start.marks.allSatisfy { $0.shape == .spark })
+    XCTAssertTrue(zip(start.marks,later.marks).contains { $0.p.y > $1.p.y })
+  }
+
   func testSolarAtlasPlaybackFollowsCombatTimeAndKeepsReducedMode() throws {
+    let vortex = try visual("ripple",radius:235,lifetime:1.8)
+    var frames = Set<Int>()
+    for tick in 0..<48 {
+      let layers = vortex.render(progress:(Double(tick)+0.5)/48,reduced:false)
+      XCTAssertEqual(layers.first?.frame,0)
+      let art = try XCTUnwrap(layers.last)
+      XCTAssertEqual(art.x,origin.x,accuracy:0.01)
+      XCTAssertEqual(art.y,origin.y-47,accuracy:0.01)
+      XCTAssertEqual(art.angle,0)
+      XCTAssertTrue([81,82].contains(art.sheet))
+      frames.insert(12*art.sheet+art.frame)
+    }
+    XCTAssertEqual(frames.count,24)
     let cases: [(String,HaesolSolarSheet)] = [
       ("draw",.ember),("echo",.ember),("orbit",.vortex),("ripple",.field),("knifeImpact",.flare),
       ("wispBolt",.tail),("splitKnife",.tail),("lionCharge",.tail),("lionFlank",.tail),("lionRoar",.rift),
