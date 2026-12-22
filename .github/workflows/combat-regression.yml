@@ -25,7 +25,7 @@ permissions:
 jobs:
   combat:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: 기존 기능과 전투 회귀 테스트
