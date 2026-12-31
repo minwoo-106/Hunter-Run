@@ -368,7 +368,12 @@ public struct HaesolBattle: Codable {
   }
   static let maximumHordeSize = 320
   private var fieldCapacity: Int { 58 + Int(Double(Self.maximumHordeSize - 58) * frontStrength) + difficulty * 8 }
+  // 진행 중인 저장은 당시의 전투 규칙으로 마치고, 새 출격부터 개편 수치를 적용한다.
+  private var combatRevision: Int?
+  private var revised: Bool { combatRevision == 2 && invasion != nil }
+
   var levelRecovery: Double {
+    if revised { return stageID == 1 ? 4 : (stageID <= 6 ? 3.5 : (stageID <= 24 ? 2.75 : 2.25)) }
     if stageID == 1 { return 6 }
     guard invasion != nil else { return 0 }
     if stageID <= 6 { return 4 }
@@ -386,7 +391,7 @@ public struct HaesolBattle: Codable {
   }
 
   public var strikeBonus: Double { bladeTrainingBonus + Double(powerBonus) * 1.5 }
-  public var damageReduction: Double { Double(passives["brace"] ?? 0) * 0.12 }
+  public var damageReduction: Double { Double(passives["brace"] ?? 0) * (revised ? 0.09 : 0.12) }
   public var reachBonus: Double { Double(passives["magnet"] ?? 0) * 35 }
 
   private var nextSkill: [String: Double] = [:]
@@ -429,7 +434,7 @@ public struct HaesolBattle: Codable {
   private static let passiveNames = ["잔상 보법", "약점 간파", "공명석", "마력 실", "강철 호흡", "결정 공명"]
   private static let passiveDescriptions = [
     "이동한 뒤 이전 검로에 잔상을 남깁니다.", "같은 적을 반복 공격하면 더 강하게 타격합니다.", "여럿을 맞히면 마지막 적 주변에 파문이 번집니다.",
-    "속박과 둔화가 더 오래 지속됩니다.", "단계마다 받는 피해가 12% 줄어듭니다.", "단계마다 경험치 결정과 금화를 끌어오는 범위가 35 늘어납니다.",
+    "속박과 둔화가 더 오래 지속됩니다.", "단계마다 받는 피해가 9% 줄어듭니다.", "단계마다 경험치 결정과 금화를 끌어오는 범위가 35 늘어납니다.",
   ]
   private static let steelTechniques: [String: (String, String)] = [
     "draw": ("발도", "검을 뽑아 전방의 적을 한 줄로 벱니다."),
@@ -495,6 +500,7 @@ public struct HaesolBattle: Codable {
   ) {
     let stage = max(1, min(36, stageID))
     self.stageID = stage
+    combatRevision = 2
     self.difficulty = max(0, min(2, difficulty))
     duration = stage % 6 == 0 ? 900 : 600
     let chapter = (stage - 1) / 6 + 1
@@ -771,7 +777,7 @@ extension HaesolBattle {
     updateEnemies(dt,viewport:viewport)
     if hp <= 0 && canRevive {
       invasion?.secondWind = false
-      hp = maxHP * 0.45
+      hp = maxHP * (revised ? 0.35 : 0.45)
       safeUntil = elapsed + 3
       emit("revive", player, player, radius: 95, life: 0.8)
     }
@@ -1073,6 +1079,20 @@ extension HaesolBattle {
   public static func startingStrikeBonus(training: Int) -> Double {
     training > 0 ? 3.5 + Double(min(100, training) - 1) * 2 : 0
   }
+  // 처치 수나 장착한 기술을 읽지 않고 작전 시간에 따라 일반 적을 강화한다.
+  func enemyHealthFactor(_ kind: String) -> Double {
+    guard revised else { return 1 }
+    switch kind {
+    case "boss":
+      if stageID % 6 == 0 { return 2.45 }
+      if stageID == 1 { return 3.15 }
+      return stageID < 6 ? 3.65 : 2.15
+    case "midboss": return 2.8
+    case "elite": return 1.8
+    default: return 1.06 + 0.22 * frontStrength
+    }
+  }
+
   private mutating func spawn(_ kind: String, bearing: Double? = nil, crossingFrom: HaesolPoint? = nil, exit: HaesolPoint? = nil) {
     var p = player
     if let crossingFrom { p = crossingFrom } else {
@@ -1121,11 +1141,13 @@ extension HaesolBattle {
       ? 1.4 + min(0.65, Double(stageID - 6) * 0.025) : 1
     let adjusted = waveHealth * (species?.vitality ?? 1) * reinforcement * duel
     let wolfLimit: Double = invasion == nil ? .infinity : (elapsed < 120 ? 20 : 40)
-    let health = currentChapter == 1 && kind == "wolf" ? min(wolfLimit, max(18, adjusted)) : adjusted
+    // 첫 장의 늑대는 검날 정비 한 단계로 필요한 발도 횟수가 줄도록 마지막에 상한을 적용한다.
+    let reinforced = adjusted * enemyHealthFactor(kind)
+    let health = currentChapter == 1 && kind == "wolf" ? min(wolfLimit, max(18, reinforced)) : reinforced
     let id = identifier()
     enemies.append(
       .init(
-        id: id, kind: kind, speciesID: species?.index, pulseAt: invasion != nil && major ? elapsed + 5 : nil, position: p, hp: health, maxHP: health, radius: radius,
+        id: id, kind: kind, speciesID: species?.index, pulseAt: invasion != nil && major ? elapsed + (revised ? 2.5 : 5) : nil, position: p, hp: health, maxHP: health, radius: radius,
         warningTarget: nil, attackAt: elapsed + (major ? 3.5 : 2.2) + random.fraction() * 2,
         chargeUntil: 0, stunnedUntil: 0, mark: 0, phase: random.fraction() * 6.28,
         crossingExit:exit,crossingDeadline:exit == nil ? nil : elapsed+12))
@@ -1158,7 +1180,7 @@ extension HaesolBattle {
     hp -= loss
     tactics?.report.taken += loss
     tactics?.report.lastHit = cause + "  ·  " + String(Int(ceil(loss))) + " 피해"
-    safeUntil = elapsed + (invasion == nil ? 0.82 : 1.55)
+    safeUntil = elapsed + (invasion == nil ? 0.82 : (revised ? 1.38 : 1.55))
     // 접촉한 무리를 물려서 같은 적에게 연달아 피해를 받기 전에 빠져나갈 틈을 준다.
     if invasion != nil {
       for i in enemies.indices where !enemies[i].major {
@@ -1265,7 +1287,7 @@ extension HaesolBattle {
         let target = bound(p.offset(exit.x-origin.x,exit.y-origin.y),margin:enemies[i].radius)
         enemies[i].packRush = .init(target:target,starts:elapsed+0.95,ends:elapsed+2.1)
       }
-      nextPackRush = elapsed + (stageID >= 7 ? 36 : 48)
+      nextPackRush = elapsed + (revised ? (stageID >= 7 ? 29 : 40) : (stageID >= 7 ? 36 : 48))
       tactics?.announce("무리가 몸을 낮췄어요. 옆으로 비켜요!",at:elapsed)
       return
     }
@@ -1282,7 +1304,7 @@ extension HaesolBattle {
       let due = elapsed + zone.delay
       let warningAt = due - technique.windup
       let hit = HaesolDelayedAttack(kind:"bossImpact",start:enemy.position,end:zone.center,due:due,
-                                    damage:technique.damage,radius:zone.radius,targetID:enemy.id,bossStrike:strike)
+                                    damage:technique.damage * (revised ? 1.25 : 1),radius:zone.radius,targetID:enemy.id,bossStrike:strike)
       if warningAt > elapsed + 0.0001 {
         var tell = hit
         tell.kind = "bossTell"; tell.due = warningAt
@@ -1296,7 +1318,8 @@ extension HaesolBattle {
     enemy.bossNextUltimate = !ultimate
     enemy.stunnedUntil = lastImpact + technique.recovery
     enemy.attackAt = max(enemy.attackAt,enemy.stunnedUntil + 0.6)
-    let interval = enemy.hp < enemy.maxHP * 0.5 ? 5.2 : 6.6
+    let enraged = enemy.hp < enemy.maxHP * 0.5
+    let interval = revised ? (enraged ? 3.4 : 5.2) : (enraged ? 5.2 : 6.6)
     enemy.pulseAt = enemy.stunnedUntil + interval + (ultimate ? 2.0 : 0)
   }
 
@@ -1421,6 +1444,7 @@ extension HaesolBattle {
         speed *= 0.52 + 0.42 * min(1, elapsed / 310)
         if d > 180 { speed *= 1.14 }
       }
+      if revised && !enemy.major { speed *= 1.04 + 0.04 * frontStrength }
       if collapsing && !enemy.major { speed *= 1.14 }
       if fleeing { speed = 90 }
       speed *= speedScale
@@ -1451,10 +1475,10 @@ extension HaesolBattle {
           if enemy.kind == "mage" {
             if effects.lazy.filter({ $0.kind == "hostileBolt" }).count < 3 {
               emit("hostileBolt",enemy.position,aim,radius:7,damage:9,
-                   life:max(1.0/30,enemy.position.distance(to:aim)/240),targetID:enemy.id)
+                   life:max(1.0/30,enemy.position.distance(to:aim)/(revised ? 265 : 240)),targetID:enemy.id)
             }
             enemy.warningTarget = nil
-            enemy.attackAt = elapsed + 4.7
+            enemy.attackAt = elapsed + (revised ? 4.1 : 4.7)
           } else if enemy.chargeUntil == 0 {
             enemy.chargeUntil = elapsed + 0.7
             if enemy.embedded > 0 {
@@ -1521,7 +1545,7 @@ extension HaesolBattle {
       enemy.position = next
       if !fleeing && next.distance(to: player) < enemy.radius + 13 {
         // 첫 의뢰의 일반 적은 첫 1분 뒤부터 90초 동안 접촉 피해가 서서히 커진다.
-        let contact: Double
+        var contact: Double
         if enemy.crossingExit != nil { contact = 0.65 + 0.45 * frontStrength }
         else if enemy.kind == "boss" { contact = invasion != nil && stageID < 6 ? 8 + 2 * Double(stageID - 1) : 18 }
         else if enemy.major && invasion != nil { contact = 12 }
@@ -1531,6 +1555,7 @@ extension HaesolBattle {
           contact = (stageID == 1 ? 1.25 : 1.85) + 1.4 * frontStrength
         }
         else { contact = stageID == 1 ? min(5, 2.5 + max(0, elapsed - 60) / 90 * 2.5) : 7 }
+        if revised && !enemy.major { contact *= 1.10 + 0.12 * frontStrength }
         if massAssault {
           if contactCount == 0 { firstContact = contact }
           if heavy { heavyContact = max(heavyContact, contact) }
@@ -1561,7 +1586,9 @@ extension HaesolBattle {
         : crowd * 0.55 + (pinned > 0 && contactCount > 1 ? 1.5 : 0)
       // 포위권에서 빠져나가는 동안 스친 일반 적과, 갇혀서 맞는 피해를 구분한다.
       let glance = invasion != nil && stageID == 1 ? 0.54 + 0.46 * pinned : 1
-      let contact = firstContact + (strongestContact - firstContact + pressure) * pinned
+      // 이동 중에도 여러 마리가 한꺼번에 닿으면 일부 압박을 받고, 포위가 길어지면 전부 받는다.
+      let overlap = revised ? min(0.55, 0.14 * crowd) : 0
+      let contact = firstContact + (strongestContact - firstContact + pressure) * max(pinned, overlap)
       let cause = (attacker?.species?.name ?? "몬스터") + (attackerRushed ? " · 돌진" : " · 접촉")
       hurt(max(heavyContact, contact * glance), from: contactPoint, cause: cause)
     }
@@ -1712,7 +1739,7 @@ extension HaesolBattle {
           emit("relicDrop", enemy.position, enemy.position, radius: 48, life: 0.75)
         }
       }
-      hp = min(maxHP, hp + maxHP * (invasion == nil ? 0.18 : 0.1))
+      hp = min(maxHP, hp + maxHP * (invasion == nil ? 0.18 : (revised ? 0.06 : 0.1)))
     }
     emit(
       normal ? "kill" : "break", source, enemy.position, radius: normal ? 17 : 48, damage: value,
@@ -2046,8 +2073,10 @@ extension HaesolBattle {
       let cooldown: Double
       switch skill {
       case "scabbard":
-        cooldown = 1.65
-        castSwordWave(level: level, damage: damage, awakened: form == "breakout")
+        // 한 방향으로만 날아가는 검기는 첫 보조 공격을 얻기 전까지 초반 적을 관통할 위력을 보장한다.
+        let solo = revised && skills.count == 1
+        cooldown = solo ? 1.05 : 1.65
+        castSwordWave(level: level, damage: solo ? damage + 8 : damage, awakened: form == "breakout")
       case "draw":
         guard let target else { continue }
         cooldown = 1.05
@@ -2596,7 +2625,7 @@ extension HaesolBattle {
       emit("relicDrop", player, player, radius: 68, life: 0.6)
     case .revive: invasion?.secondWind = true
     case .fury: invasion?.furyUntil = elapsed + 12
-    case .heal: hp = min(maxHP, hp + maxHP * 0.25)
+    case .heal: hp = min(maxHP, hp + maxHP * (revised ? 0.18 : 0.25))
     case .haste: invasion?.hasteUntil = elapsed + 8
     case .shield: invasion?.shieldUntil = elapsed + 6
     case .gem: xp += max(2, nextXP / 2)
@@ -2626,6 +2655,10 @@ extension HaesolBattle {
       && awakenings[r.skill] == nil
   }
   private static let holdCard = HaesolCard(id: "hold", title: "각성석 보관", detail: "다음 레벨에 다시 선택합니다.")
+  private func passiveText(_ index: Int) -> String {
+    if !revised && Self.passiveIDs[index] == "brace" { return "단계마다 받는 피해가 12% 줄어듭니다." }
+    return Self.passiveDescriptions[index]
+  }
   private mutating func proposeCards() {
     let recipes = Self.recipes.filter(canAwaken)
     if !recipes.isEmpty {
@@ -2661,7 +2694,7 @@ extension HaesolBattle {
       candidates.append(
         .init(
           id: id, title: Self.passiveNames[i] + " " + String(level + 1) + "단계",
-          detail: Self.passiveDescriptions[i] + hint))
+          detail: passiveText(i) + hint))
     }
     var chosen: [HaesolCard] = []
     if let first = candidates.filter({ skills[$0.id] != nil }).max(by: {
@@ -2684,7 +2717,7 @@ extension HaesolBattle {
       chosen.append(candidates.remove(at: index))
     }
     if chosen.count < 3 {
-      chosen.append(.init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 28%만큼 회복합니다."))
+      chosen.append(.init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 \(revised ? 22 : 28)%만큼 회복합니다."))
     }
     if chosen.count < 3 {
       chosen.append(.init(id: "sharpen", title: "날 세우기", detail: "이 작전 동안 검과 도구의 피해가 증가합니다."))
@@ -2693,7 +2726,7 @@ extension HaesolBattle {
       chosen.append(.init(id: "fortify", title: "호흡 정돈", detail: "최대 체력과 현재 체력이 12 증가합니다."))
     }
     if hp < maxHP * 0.55, !chosen.contains(where: { $0.id == "recover" }) {
-      chosen[chosen.count - 1] = .init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 28%만큼 회복합니다.")
+      chosen[chosen.count - 1] = .init(id: "recover", title: "현장 처치", detail: "현재 체력을 최대치의 \(revised ? 22 : 28)%만큼 회복합니다.")
     }
     cards = chosen
     if tactics?.auto == true && canAutoGrow {
@@ -2733,7 +2766,7 @@ extension HaesolBattle {
       } else if Self.passiveIDs.contains(id) {
         passives[id, default: 0] += 1
       } else if id == "recover" {
-        hp = min(maxHP, hp + maxHP * 0.28)
+        hp = min(maxHP, hp + maxHP * (revised ? 0.22 : 0.28))
       } else if id == "fortify" {
         maxHP += 12
         hp += 12
@@ -2792,7 +2825,7 @@ extension HaesolBattle {
       let replacement: HaesolCard
       if let i = Self.passiveIDs.firstIndex(of: fresh) {
         let hint = Self.recipes.first { $0.passive == fresh && skills[$0.skill] != nil && awakenings[$0.skill] == nil }
-        replacement = .init(id:fresh,title:Self.passiveName(fresh),detail:Self.passiveDescriptions[i] + (hint == nil ? "" : " · 연계"))
+        replacement = .init(id:fresh,title:Self.passiveName(fresh),detail:passiveText(i) + (hint == nil ? "" : " · 연계"))
       } else {
         replacement = .init(id:fresh,title:Self.skillName(fresh,hasFlame:hasFlame),
                             detail:Self.skillDescription(fresh,hasFlame:hasFlame) ?? "")

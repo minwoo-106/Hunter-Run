@@ -52,7 +52,7 @@ final class HaesolBattleTests: XCTestCase {
     let initialHP = run.hp
     for _ in 0..<25 { run.advance(seconds:1.0/30,moveX:0,moveY:0) }
     let shot = try XCTUnwrap(run.effects.first { $0.kind == "hostileBolt" })
-    XCTAssertEqual(shot.lifetime,0.75,accuracy:0.001)
+    XCTAssertEqual(shot.lifetime,180.0/265,accuracy:0.001)
     XCTAssertEqual(run.hp,initialHP)
     run.setPaused(true)
     let paused = try encoded(run)
@@ -340,8 +340,16 @@ final class HaesolBattleTests: XCTestCase {
   }
 
   func testRecoveryBossHealthAndTrainingBarrier() throws {
-    for (stage, amount) in [(1,6.0),(6,4.0),(7,3.0),(24,3.0),(25,2.5),(36,2.5)] {
+    try checkRecoveryAndBoss(continued: false)
+    try checkRecoveryAndBoss(continued: true)
+    try checkTrainingBarrier()
+  }
+
+  private func checkRecoveryAndBoss(continued: Bool) throws {
+    for (stage, old, current) in [(1,6.0,4.0),(6,4.0,3.5),(7,3.0,2.75),(24,3.0,2.75),(25,2.5,2.25),(36,2.5,2.25)] {
+      let amount = continued ? old : current
       var b = try fixture(game(stage)) {
+        if continued { $0.removeValue(forKey: "combatRevision") }
         $0["hp"] = 40.0
         $0["xp"] = 3
         $0["nextSpawn"] = 2000
@@ -351,9 +359,12 @@ final class HaesolBattleTests: XCTestCase {
       b.choose(card.id)
       XCTAssertEqual(b.hp,40 + amount,accuracy:0.001)
     }
-    for (stage,expected) in [(1,2179.0),(6,6804.0),(13,6818.0),(25,9472.0),(35,9907.0),(36,16713.0)] {
+    for (stage,old,current) in [(1,2179.0,6864.0),(6,6804.0,16670.0),(13,6818.0,14660.0),
+                                (25,9472.0,20365.0),(35,9907.0,21302.0),(36,16713.0,40947.0)] {
+      let expected = continued ? old : current
       let base = game(stage)
       var b = try fixture(base) { s in
+        if continued { s.removeValue(forKey: "combatRevision") }
         s["elapsed"] = base.duration - 60
         s["eliteCount"] = 6
         var wave = s["invasion"] as! [String:Any]
@@ -364,7 +375,28 @@ final class HaesolBattleTests: XCTestCase {
       b.advance(seconds:0.05,moveX:0,moveY:0)
       let boss = try XCTUnwrap(b.enemies.first { $0.kind == "boss" })
       XCTAssertEqual(boss.maxHP,expected,accuracy:1.1)
+      XCTAssertEqual(try XCTUnwrap(boss.pulseAt),base.duration - 60 + (continued ? 5 : 2.5),accuracy:0.06)
     }
+  }
+
+  func testPressureAndBraceStayWithSavedBattle() throws {
+    for continued in [true, false] {
+      for (time, multiplier) in [(0.0,1.06),(300.0,1.17),(540.0,1.28)] {
+        let battle = try fixture(game()) { state in
+          if continued { state.removeValue(forKey: "combatRevision") }
+          state["elapsed"] = time
+          state["passives"] = ["brace": 2]
+        }
+        let resumed = try JSONDecoder().decode(HaesolBattle.self, from: encoded(battle))
+        XCTAssertEqual(resumed.damageReduction, continued ? 0.24 : 0.18, accuracy: 0.001)
+        XCTAssertEqual(resumed.enemyHealthFactor("scout"), continued ? 1 : multiplier, accuracy: 0.001)
+        XCTAssertEqual(resumed.enemyHealthFactor("elite"), continued ? 1 : 1.8)
+        XCTAssertEqual(resumed.enemyHealthFactor("midboss"), continued ? 1 : 2.8)
+      }
+    }
+  }
+
+  private func checkTrainingBarrier() throws {
     for (stage,power,speed,barrier) in [(12,0,0,0),(13,0,0,24),(13,2,2,0),(25,0,0,36),(25,1,0,28),(25,0,1,32),(36,3,3,0)] {
       let base = game(stage)
       var b = try fixture(base) {
@@ -1495,7 +1527,7 @@ final class HaesolBattleTests: XCTestCase {
     XCTAssertEqual(b.strikeBonus, start.strikeBonus + 3)
     XCTAssertEqual(start.strikeBonus, 5.5)
     b.advance(seconds: 0.25, moveX: 0, moveY: 0)
-    XCTAssertEqual(b.maxHP - b.hp, 7 * 0.76, accuracy: 0.001)
+    XCTAssertEqual(b.maxHP - b.hp, 7 * 1.10 * 0.82, accuracy: 0.001)
     for _ in 0..<3 { b.advance(seconds: 0.25, moveX: 0, moveY: 0) }
     XCTAssertEqual(b.salvageCollected, 1)
     XCTAssertEqual(start.reachBonus, 0)

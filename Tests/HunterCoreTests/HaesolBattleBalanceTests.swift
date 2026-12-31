@@ -70,7 +70,7 @@ final class HaesolBattleBalanceTests: XCTestCase {
         var steering = HaesolPoint(
           x: (goal.x - battle.player.x) / d, y: (goal.y - battle.player.y) / d)
         if difficulty == 2 {
-          steering = evadeCrowd(in: battle, preferred: steering)
+          steering = battle.evadeCrowd(preferred: steering)
         }
         battle.advance(seconds: 0.2, moveX: steering.x, moveY: steering.y)
         peakEnemies = max(peakEnemies, battle.enemies.count)
@@ -102,9 +102,12 @@ final class HaesolBattleBalanceTests: XCTestCase {
       if stageID >= 24 { XCTAssertTrue(battle.sunUsed, report) }
     }
   }
+}
 
+extension HaesolBattle {
   /// 화면에 보이는 적과 예고선, 지형만 읽고 다음 한 걸음을 고른다.
-  private func evadeCrowd(in battle: HaesolBattle, preferred: HaesolPoint) -> HaesolPoint {
+  func evadeCrowd(preferred: HaesolPoint) -> HaesolPoint {
+    let battle = self
     let nearby = battle.enemies.filter { battle.player.distance(to: $0.position) < 210 }
     guard !nearby.isEmpty else { return preferred }
     var best = preferred

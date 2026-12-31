@@ -57,10 +57,11 @@ final class HaesolPressureTests: XCTestCase {
 
   private func replay(stage: Int, power: Int, speed: Int, moving: Bool, lateBuild: Bool,
                       first: String = "draw", unlocked: [String]? = nil,
+                      evade: Bool = false, restored: HaesolBattle? = nil,
                       checkpoint: ((HaesolBattle) -> Void)? = nil) -> Result {
     let seed: UInt64 = stage == 35 ? 486 : 39
     let skills = stage == 35 ? ["draw","knife","sunset","crescent","smash"] : ["draw","knife","orbit"]
-    var b = HaesolBattle(stageID:stage,difficulty:0,availableSkills:unlocked ?? skills,startingSkill:first,
+    var b = restored ?? HaesolBattle(stageID:stage,difficulty:0,availableSkills:unlocked ?? skills,startingSkill:first,
                          training:power,seed:seed,speedTraining:speed,hasSun:stage == 35)
     let center = b.player
     var stats = Result(), visible: [Int] = []
@@ -68,16 +69,24 @@ final class HaesolPressureTests: XCTestCase {
     let optimized = ["awaken.echo","awaken.corona","awaken.pursuit","draw","knife","sunset",
                      "crescent","smash","afterimage","resonance","focus","fortify","sharpen","recover"]
     let alternative = ["fortify","recover","silk","resonance","orbit","afterimage","draw","knife","sharpen"]
-    for _ in 0..<19200 where b.outcome == "playing" {
+    var steering = HaesolPoint(x: 0, y: 0)
+    for tick in 0..<19200 where b.outcome == "playing" {
       if !b.cards.isEmpty {
-        let order = (b.hp < b.maxHP*0.64 ? ["recover"] : []) + (lateBuild ? optimized:alternative)
+        let awakenings = evade ? b.cards.map(\.id).filter { $0.hasPrefix("awaken.") } : []
+        let order = awakenings + (b.hp < b.maxHP*0.64 ? ["recover"] : []) + (lateBuild ? optimized:alternative)
         b.choose(order.first { id in b.cards.contains { $0.id == id } } ?? b.cards[0].id)
       }
       let a = b.elapsed*1.13
-      let goal = center.offset(cos(a)*125,sin(a)*124)
+      let anchor = !evade ? center : (b.enemies.first { $0.kind == "boss" }?.position ?? center)
+      let goal = anchor.offset(cos(a)*125,sin(a)*124)
       let distance = max(1,b.player.distance(to:goal))
-      b.advance(seconds:1.0/30,moveX:moving ? (goal.x-b.player.x)/distance:0,
-                moveY:moving ? (goal.y-b.player.y)/distance:0)
+      let preferred = HaesolPoint(x: (goal.x-b.player.x)/distance, y: (goal.y-b.player.y)/distance)
+      if evade && moving {
+        if tick % 6 == 0 { steering = b.evadeCrowd(preferred: preferred) }
+      } else if moving {
+        steering = preferred
+      }
+      b.advance(seconds:1.0/30,moveX:steering.x,moveY:steering.y)
       if stats.firstDrawDamage == nil {
         stats.firstDrawDamage = b.effects.first { $0.kind == "draw" }?.damage
       }
@@ -140,7 +149,7 @@ final class HaesolPressureTests: XCTestCase {
     }
   }
 
-  func testProgressionByOpeningSkill() {
+  func testProgressionByOpeningSkill() throws {
     for first in ["draw", "knife", "orbit"] {
       let early = replay(stage:1,power:0,speed:0,moving:true,lateBuild:true,first:first)
       XCTAssertEqual(early.outcome,"won",first)
@@ -149,11 +158,22 @@ final class HaesolPressureTests: XCTestCase {
       XCTAssertTrue((4...7).contains(early.minuteLevels.first ?? 0),first)
     }
     for (stage, first, count, training) in [(5,"knife",3,1),(13,"crescent",5,2),(25,"sunpin",8,3),(35,"sunset",10,3)] {
-      let run = replay(stage:stage,power:training,speed:training,moving:true,lateBuild:true,
-                       first:first,unlocked:Array(HaesolBattle.skillIDs.prefix(count)))
-      XCTAssertEqual(run.outcome,"won",first)
-      XCTAssertGreaterThanOrEqual(run.median,65,first)
-      XCTAssertLessThanOrEqual(run.peak,HaesolBattle.maximumHordeSize + 2)
+      let skills = Array(HaesolBattle.skillIDs.prefix(count))
+      // 이전 저장은 원을 그리던 기존 입력 그대로 재생한다. 새 전투에서는 0.2초마다
+      // 적과 지형을 피하고, 각성을 우선 선택하며, 보스 등장 시 그 주변으로 이동한다.
+      let old = HaesolBattle(stageID:stage,difficulty:0,availableSkills:skills,startingSkill:first,
+                             training:training,seed:stage == 35 ? 486 : 39,speedTraining:training,hasSun:stage == 35)
+      var data = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String:Any])
+      data.removeValue(forKey:"combatRevision")
+      let restored = try JSONDecoder().decode(HaesolBattle.self, from:JSONSerialization.data(withJSONObject:data))
+      for previous in [true, false] {
+        let run = replay(stage:stage,power:training,speed:training,moving:true,lateBuild:true,
+                         first:first,unlocked:skills,evade:!previous,restored:previous ? restored : nil)
+        let detail = "\(first) 기존 저장 \(previous)"
+        XCTAssertEqual(run.outcome,"won",detail)
+        XCTAssertGreaterThanOrEqual(run.median,65,detail)
+        XCTAssertLessThanOrEqual(run.peak,HaesolBattle.maximumHordeSize + 2,detail)
+      }
     }
   }
 

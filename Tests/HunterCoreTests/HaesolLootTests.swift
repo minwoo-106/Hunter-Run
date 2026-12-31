@@ -144,7 +144,7 @@ final class HaesolLootTests: XCTestCase {
       fields["hp"] = 35
     }
     run.advance(seconds:1.0/30,moveX:0,moveY:0)
-    XCTAssertEqual(run.hp, 35 + run.maxHP*0.25)
+    XCTAssertEqual(run.hp, 35 + run.maxHP*0.18)
     XCTAssertEqual(run.stations?.first?.spent, true)
     let resumed = try JSONDecoder().decode(HaesolBattle.self,from:JSONEncoder().encode(run))
     run = resumed
