@@ -80,6 +80,7 @@ struct ActivityReportView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDay: Date?
     @State private var chartRevealed = false
+    @State private var playedReport = false
     private var report: ActivityInsights { ActivityInsights(profile: model.save.profile) }
     var body: some View {
         let report = self.report
@@ -142,5 +143,10 @@ struct ActivityReportView: View {
                     .font(.callout).foregroundStyle(Theme.muted)
             }.padding(22)
         }.labyrinthScreen().navigationTitle("활동 리포트").navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard !playedReport else { return }
+            playedReport = true
+            model.interfaceFeedback("HRReport")
+        }
     }
 }

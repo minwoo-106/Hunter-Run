@@ -1651,6 +1651,23 @@ final class HaesolBattleTests: XCTestCase {
     let beam = try XCTUnwrap(battle.castSun().first)
     XCTAssertEqual(beam.to, base.player.offset(275, 0))
   }
+  func testStageBossMusicOnlyAtLastMinuteAndAcrossPause() throws {
+    for stage in [1, 6, 36] {
+      let base = game(stage)
+      var middle = try fixture(base) { $0["elapsed"] = 269.98 }
+      middle.advance(seconds: 0.1, moveX: 0, moveY: 0)
+      XCTAssertTrue(middle.enemies.contains { $0.kind == "midboss" })
+      XCTAssertFalse(middle.stageBossActive)
+      var run = try fixture(base) { $0["elapsed"] = base.duration - 60.02 }
+      XCTAssertFalse(run.stageBossActive)
+      run.advance(seconds: 0.1, moveX: 0, moveY: 0)
+      XCTAssertTrue(run.stageBossActive)
+      run.setPaused(true)
+      var saved = try JSONDecoder().decode(HaesolBattle.self, from: encoded(run))
+      saved.setPaused(false)
+      XCTAssertTrue(saved.stageBossActive)
+    }
+  }
   func testEachStageEndsAtExactClockWithObjectiveAndEnemyOverkillSettledOnce() throws {
     for stage in 1...36 {
       let base = game(stage)
@@ -1663,6 +1680,7 @@ final class HaesolBattleTests: XCTestCase {
         $0["bossSpawned"] = true
         $0["enemies"] = [victim]
       }
+      XCTAssertTrue(b.stageBossActive)
       b.advance(seconds: 0.22, moveX: 0, moveY: 0)
       // 보스 결정 획득과 레벨 선택이 마지막 프레임보다 먼저 일어나면 작전 시계도 함께 멈춘다.
       for _ in 0..<8 where b.outcome == "playing" {
@@ -1671,6 +1689,7 @@ final class HaesolBattleTests: XCTestCase {
       }
       XCTAssertEqual(b.elapsed, duration)
       XCTAssertEqual(b.outcome, "won")
+      XCTAssertFalse(b.stageBossActive)
       XCTAssertEqual(b.kills, 1)
       b.advance(seconds: 0.24, moveX: 1, moveY: 0)
       XCTAssertEqual(b.kills, 1)

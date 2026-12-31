@@ -179,7 +179,13 @@ private struct CharacterVoiceCatalog: Decodable {
         var candidate = save
         guard let response = OperatorGifts.give(gift, profile: &candidate.profile) else { return nil }
         narratives?.refresh(&candidate.profile)
-        do { try repository.write(candidate); save = candidate; interfaceFeedback("ui-reward"); return response }
+        do {
+            let grew = (candidate.profile.journey?.affinity ?? 0) > (save.profile.journey?.affinity ?? 0)
+            try repository.write(candidate)
+            save = candidate
+            interfaceFeedback(grew ? "HRBond" : "ui-reward")
+            return response
+        }
         catch { notice = "선물 기록을 저장하지 못했어요. 선물은 그대로 보관돼 있어요."; return nil }
     }
     func chatText(_ text: String) -> String {
@@ -497,7 +503,9 @@ private struct CharacterVoiceCatalog: Decodable {
         do {
             try operation(narratives, &candidate.profile)
             narratives.refresh(&candidate.profile)
+            let grew = (candidate.profile.journey?.affinity ?? 0) > (save.profile.journey?.affinity ?? 0)
             try repository.write(candidate); save = candidate
+            if grew { interfaceFeedback("HRBond") }
         } catch { notice = "변경을 저장하지 못했어요. 입력과 저장 공간을 확인하고 다시 시도해주세요." }
     }
     func registerNames(hunter: String, operatorName: String) {
@@ -643,9 +651,9 @@ private struct CharacterVoiceCatalog: Decodable {
         let opening = quest?.promotion != nil ? "exam_start" : quest != nil ? "quest_start" : "run_start"
         if session.boss?.definition.id == "corrupted-hunter", session.boss?.phase == 0 {
             playHaesol("haesol_h03") { [weak self] in
-                self?.playCastOperator("operator_o03") { [weak self] in self?.playOperator(opening) }
+                self?.playCastOperator("operator_o03") { [weak self] in self?.playOperator(opening, accent: "HRGateIn") }
             }
-        } else { playOperator(opening) }
+        } else { playOperator(opening, accent: session.mode == .gate ? "HRGateIn" : nil) }
     }
     private func beginTimer() {
         timer?.invalidate()
@@ -668,7 +676,11 @@ private struct CharacterVoiceCatalog: Decodable {
         displayedPace.update(frame, paused: engine?.session.manualPause == true || engine?.session.interruption == true)
         currentSpeed = displayedPace.speed ?? 0; signal = frame.signal; movement = frame.movement
         guard var current = engine else { return }
+        let gateWasOpen = current.session.gatePresented == true
+        let previousCount = current.session.records.count
         let cues = current.consume(frame); engine = current
+        let gateFound = !gateWasOpen && current.session.gatePresented == true
+        let defeated = current.session.records.count > previousCount && current.session.records.last?.defeated == true
         for cue in cues {
             switch cue {
             case .checkpoint: persist()
@@ -687,6 +699,11 @@ private struct CharacterVoiceCatalog: Decodable {
                 let instructionAudio = current.session.event?.instructionAudio
                 let isInstruction = current.session.event?.stage == .briefing
                     && (playbackKey == instructionAudio || (castKey != nil && id?.hasPrefix("major-strike") == true))
+                let accent: String?
+                if gateFound && isInstruction { accent = "HRGateFound" }
+                else if !rebrief && isInstruction && current.session.event?.battle != nil { accent = "HREncounter" }
+                else if defeated && key == "success" { accent = "HRTakedown" }
+                else { accent = nil }
                 let announce: () -> Void = { [weak self] in
                     guard let self else { return }
                     let completed = { [weak self] in
@@ -698,8 +715,8 @@ private struct CharacterVoiceCatalog: Decodable {
                             self.engine?.instructionFinished(); self.persist()
                         }
                     }
-                    if let castKey { self.playCastOperator(castKey, completion: completed) }
-                    else { self.playOperator(playbackKey, completion: completed) }
+                    if let castKey { self.playCastOperator(castKey, accent: accent, completion: completed) }
+                    else { self.playOperator(playbackKey, accent: accent, completion: completed) }
                 }
                 if let boss = current.session.boss, boss.definition.id == "corrupted-hunter",
                    let eventID = id, eventID.hasPrefix("major-strike"), isInstruction {
@@ -766,13 +783,15 @@ private struct CharacterVoiceCatalog: Decodable {
             if run.simulated || ActivityRecordPolicy.qualifies(run.activeSeconds) {
                 let questDone = run.questID.map { save.profile.journey?.completedQuests.contains($0) == true } ?? false
                 let resultKey = questDone ? (run.boss != nil ? "exam_pass" : "quest_complete") : "run_end"
+                let cleared = lastSummary?.completion != nil || lastSummary?.majorBoss?.cleared == true
+                let resultSound = cleared ? "HRGateClear" : "HRRunDone"
                 if lastSummary?.majorBoss?.bossID == "corrupted-hunter", lastSummary?.majorBoss?.cleared == true {
                     playHaesol("haesol_h10") { [weak self] in
-                        self?.playCastOperator("operator_o02") { [weak self] in self?.playOperator(resultKey) }
+                        self?.playCastOperator("operator_o02") { [weak self] in self?.playOperator(resultKey, accent: resultSound) }
                     }
                 } else if run.records.contains(where: { $0.catalogID == "corrupted-vanguard-warrior" && $0.defeated == true }) {
-                    playCastOperator("operator_o01") { [weak self] in self?.playOperator(resultKey) }
-                } else { playOperator(resultKey) }
+                    playCastOperator("operator_o01") { [weak self] in self?.playOperator(resultKey, accent: resultSound) }
+                } else { playOperator(resultKey, accent: resultSound) }
             }
         }
     }
@@ -802,14 +821,17 @@ private struct CharacterVoiceCatalog: Decodable {
         catch { notice = "저장하지 못했습니다. 저장 공간을 확인해주세요." }
     }
     func nameChanged(_ name: String) { save.profile.name = String(name.prefix(16)); persist() }
-    @discardableResult func changeGrowth(_ operation: (inout SaveState, ProgressionCatalog) throws -> String?) -> Bool {
+    @discardableResult func changeGrowth(feedback: String = "ui-reward", _ operation: (inout SaveState, ProgressionCatalog) throws -> String?) -> Bool {
         guard !growthLocked, let progressionCatalog else { notice = "진행 중인 활동을 마친 뒤 변경해주세요."; return false }
         var candidate = save
         do {
             let message = try operation(&candidate, progressionCatalog)
             narratives?.refresh(&candidate.profile)
             try repository.write(candidate)
-            save = candidate; notice = message; interfaceFeedback("ui-reward")
+            let rank = candidate.profile.growth.rank
+            let promoted = rank != save.profile.growth.rank
+            save = candidate; notice = message
+            interfaceFeedback(promoted ? "HRRank" + rank : feedback)
             return true
         } catch { notice = (error as? ProgressionError)?.localizedDescription ?? "저장하지 못해 변경을 적용하지 않았습니다."; return false }
     }
@@ -830,7 +852,7 @@ private struct CharacterVoiceCatalog: Decodable {
         changeGrowth { save, catalog in try BossCampaign.restart(boss, save: &save, catalog: catalog); return "새 재현 회차를 열었습니다." }
     }
     func buy(_ id: String) {
-        let saved = changeGrowth { save, catalog in
+        let saved = changeGrowth(feedback: "HRNewGear") { save, catalog in
             try Progression.buy(id, save: &save, catalog: catalog)
             var journal = save.profile.equipmentJournal ?? EquipmentJournal()
             journal.memories[id] = EquipmentMemory(acquiredAt: Date(), trackingSince: Date())
@@ -840,7 +862,7 @@ private struct CharacterVoiceCatalog: Decodable {
         }
         if saved { growthCelebration = GrowthCelebration(equipmentID: id) }
     }
-    func equip(_ id: String) { changeGrowth { save, catalog in try Progression.equip(id, save: &save, catalog: catalog); return nil } }
+    func equip(_ id: String) { changeGrowth(feedback: "HREquip") { save, catalog in try Progression.equip(id, save: &save, catalog: catalog); return nil } }
     func upgrade(_ department: Department) { changeGrowth { save, catalog in try Progression.upgrade(department, save: &save, catalog: catalog) } }
     func promote() {
         guard let catalog = progressionCatalog else { return }
@@ -864,14 +886,14 @@ private struct CharacterVoiceCatalog: Decodable {
     func acknowledgeEquipmentRevision() {
         changeGrowth { save, _ in save.profile.equipmentRevision?.acknowledged = true; return nil }
     }
-    private func playOperator(_ key: String, completion: (() -> Void)? = nil) {
+    private func playOperator(_ key: String, accent: String? = nil, completion: (() -> Void)? = nil) {
         if let kilometer = playingDistanceMilestone {
             pendingDistanceMilestones.insert(kilometer, at: 0)
             playingDistanceMilestone = nil
         }
         let clip = voiceVariants.select(key == "indoor_hold" ? "resume" : key, catalog: variantCatalog)
         operatorCaption = voiceLines[clip]
-        audio.play(clip) { [weak self] in
+        audio.play(clip, accent: accent, effectVolume: Float(effectsVolume)) { [weak self] in
             completion?()
             DispatchQueue.main.async { self?.playNextDistanceMilestone() }
         }
@@ -885,12 +907,12 @@ private struct CharacterVoiceCatalog: Decodable {
             DispatchQueue.main.async { completion() }
         }
     }
-    private func playCastOperator(_ key: String, completion: @escaping () -> Void) {
+    private func playCastOperator(_ key: String, accent: String? = nil, completion: @escaping () -> Void) {
         guard let line = characterCatalog?.clips.first(where: { $0.key == key })?.text else {
             completion(); return
         }
         operatorCaption = line
-        audio.play(key) { DispatchQueue.main.async { completion() } }
+        audio.play(key, accent: accent, effectVolume: Float(effectsVolume)) { DispatchQueue.main.async { completion() } }
     }
     private static func finalRescueVoice(phase: Int, eventID: String?, logicalKey: String) -> String? {
         switch logicalKey {

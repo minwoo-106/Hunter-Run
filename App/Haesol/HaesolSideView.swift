@@ -56,6 +56,7 @@ import SwiftUI
         .onAppear { HaesolOrientation.setLandscape(true); applySound(); runtime.sceneActive(phase == .active) }
         .task(id: phase) {
             guard phase == .active, runtime.screen == .entrance else { return }
+            if !reduced { runtime.sound.effect("HSEntrance") }
             do { try await Task.sleep(for: .seconds(reduced ? 0.15 : 1.55)) } catch { return }
             runtime.enter()
         }

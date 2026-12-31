@@ -195,6 +195,9 @@ public struct HaesolHit: Codable, Identifiable {
   var strikeSource: String?
   var struckSpecies: Int?
   var fallenBoss: Bool?
+  var focusedHit: Bool?
+  var midbossArrival: Bool?
+  var stationUsed: Bool?
   public var bossSpeciesID: Int? { bossStrike?.speciesID }
   public var bossBeat: Int? { bossStrike?.beat }
   public var bossUltimate: Bool? { bossStrike?.ultimate }
@@ -395,6 +398,7 @@ public struct HaesolBattle: Codable {
   private var wispIDs: [Int]?
   private var nextWispShot: [Double]?
   private var bossSpawned = false, targetDefeated = false
+  var stageBossActive: Bool { bossSpawned && !targetDefeated }
   private var carriedOffers:[String]?
   private var passiveHintShown = false
   private var xpChoice = false
@@ -1130,6 +1134,7 @@ extension HaesolBattle {
       let title = kind == "boss" ? "최종 보스" : kind == "midboss" ? "중간 보스" : "정예 출현"
       tactics?.announce(title + "  ·  " + (species?.name ?? "통솔자"), at: elapsed)
       emit(kind == "elite" ? "eliteArrival" : "bossArrival", p, p, radius: radius + 16, life: 1.0)
+      if kind == "midboss" { effects[effects.count-1].midbossArrival = true }
     }
   }
   /// 무작위 진입로가 모두 막힌 경우에도 보스를 건물 안이나 해솔 발밑에 소환하지 않는다.
@@ -1639,8 +1644,10 @@ extension HaesolBattle {
       lastPriorityID = id
       lastPriorityHit = 1
     }
+    var focusedHit: Bool?
     if lastPriorityHit >= 3, let focus = passives["focus"] {
       value *= 1 + 0.22 * Double(focus)
+      focusedHit = true
       lastPriorityHit = 0
     }
     let sourceName = damageSource ?? "기타"
@@ -1664,6 +1671,7 @@ extension HaesolBattle {
       emit("hit", source, enemy.position, radius: enemy.radius, damage: value,
            life: swordWave ? 0.22 : 0.12, targetID: id, swordWaveContact: swordWave ? true : nil,
            struckSpecies: enemy.speciesID)
+      effects[effects.count-1].focusedHit = focusedHit
       return
     }
     kills += 1
@@ -1709,6 +1717,7 @@ extension HaesolBattle {
     emit(
       normal ? "kill" : "break", source, enemy.position, radius: normal ? 17 : 48, damage: value,
       life: normal ? 0.30 : 0.60, swordWaveContact: swordWave ? true : nil, struckSpecies: enemy.speciesID)
+    effects[effects.count-1].focusedHit = focusedHit
     if boss { effects[effects.count-1].fallenBoss = true }
     let worth = boss ? 18 : (normal ? 1 : 8)
     // 측면 병력의 결정과 일반 금화는 무리 단위로 지급해 증원이 급성장으로 이어지지 않게 한다.
@@ -2512,6 +2521,7 @@ extension HaesolBattle {
         }
         tactics?.announce(site.kind.label + " · " + result, at: elapsed)
         emit("relicDrop", site.point, site.point, radius: 50, life: 0.5)
+        effects[effects.count-1].stationUsed = true
       }
     }
     var pickedUp = 0

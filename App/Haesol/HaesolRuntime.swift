@@ -24,6 +24,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         didSet {
             guard oldValue != screen else { return }
             overlayScore = nil
+            combatAudio = HaesolCombatAudio()
             sound.changeScene()
             updateScore()
         }
@@ -38,7 +39,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     let sound = HaesolSound()
     var haptic = true
     private var nextPulse = 0.0
-    private var nextLayer = 0.0
+    private var combatAudio = HaesolCombatAudio()
     private func pulse(_ style:UIImpactFeedbackGenerator.FeedbackStyle, strong:Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         guard haptic, strong || now >= nextPulse else { return }
@@ -142,7 +143,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         return archive
     }
     #endif
-    private func updateScore() {
+    private func updateScore(warnOnEntry: Bool = false) {
         guard active, !audioInterrupted, error == nil else { return }
         if let overlayScore { sound.track(overlayScore); return }
         switch screen {
@@ -152,8 +153,8 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         case .briefing: sound.track(stage.isSpecial ? .tension : .story)
         case .afterword: sound.track(stage.id == 36 ? .tension : .story)
         case .battle:
-            if battle?.paused == false { sound.track(stage.isSpecial ? .rank : .patrol) }
-            else { sound.quiet() }
+            guard let run = battle, !run.paused else { sound.quiet(); return }
+            sound.track(.battle(stage, bossActive: run.stageBossActive), warnOnEntry: warnOnEntry)
         }
     }
     func storyPage(_ line: HaesolLine?, tense: Bool = false) {
@@ -257,11 +258,18 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
     }
     func tick(_ delta: Double, viewport: HaesolViewport) {
         guard active, screen == .battle, archive.battle?.paused == false, archive.battle?.cards.isEmpty == true else { return }
+        let wasBossActive = archive.battle?.stageBossActive == true
+        let before = archive.battle?.elapsed ?? 0
         let events = archive.battle?.advance(seconds: delta, moveX: Double(steering.dx), moveY: Double(steering.dy), viewport: viewport) ?? []
-        play(events)
         guard let run = archive.battle else { return }
+        play(events)
+        for key in run.fieldCues(since: before) { sound.effect(key) }
+        if combatAudio.heartbeat(at: run.elapsed, hp: run.hp, maximum: run.maxHP), run.outcome == "playing" {
+            sound.effect("HSHeartbeat")
+        }
         if run.outcome != "playing" { settle(won: run.outcome == "won"); return }
-        if !run.cards.isEmpty { steering = .zero; aiming = nil }
+        if wasBossActive != run.stageBossActive { updateScore(warnOnEntry: run.stageBossActive) }
+        if !run.cards.isEmpty { steering = .zero; aiming = nil; sound.effect("HSDeal") }
         nextHUD -= delta; nextSave -= delta
         if nextSave <= 0 || !run.cards.isEmpty {
             nextSave = 8
@@ -273,12 +281,13 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         guard battle?.canReroll == true else { return }
         var copy = archive
         copy.battle?.reroll()
-        _ = commit(copy)
+        if commit(copy) { sound.effect("HSDeal") }
     }
     func autoGrowth(_ enabled: Bool) {
         var copy = archive
+        let previous = battle?.battleLevel
         copy.battle?.setAutoGrowth(enabled)
-        _ = commit(copy)
+        if commit(copy), copy.battle?.battleLevel != previous { sound.effect("HSLevel") }
     }
     func pick(_ id: String) {
         guard let run = battle, !run.paused, run.cards.contains(where: { $0.id == id }) else { return }
@@ -289,66 +298,34 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         if commit(copy) {
             if copy.battle?.awakenings.count != run.awakenings.count {
                 sound.effect("HSAscend"); pulse(.medium,strong:true)
-            } else { sound.effect("HSReward") }
+            } else {
+                sound.effect("HSChoose")
+                if copy.battle?.battleLevel != run.battleLevel { sound.effect("HSLevel") }
+            }
         }
     }
     private func play(_ events: [HaesolHit]) {
         guard !events.isEmpty else { return }
         let kinds = Set(events.map(\.kind))
-        // 한 동작의 타격 지점이 여러 개여도 첫 충돌음만 재생한다.
-        if let impact = events.first(where:{ $0.kind == "bossImpact" && $0.bossBeat == 0 }) {
-            sound.effect(impact.bossUltimate == true ? "HSMeteorImpact" : "HSArmor")
-        }
-        for role in HaesolCompanion.allCases where kinds.contains(role.skill) {
-            switch role {
-            case .warrior: sound.effect("HSPatrolGuard")
-            case .archer: sound.effect("HSPatrolArrow")
-            case .mage: sound.effect("HSPatrolCrystal")
-            case .cleric: sound.effect("HSPatrolBloom")
-            }
-        }
-        if !kinds.isDisjoint(with: ["salvage", "fieldMagnet"]) { sound.effect("HSFieldCoin") }
-        if kinds.contains("fieldChest") { sound.effect("HSReward") }
-        if kinds.contains("sunBeam") { sound.effect("HSSunrise") }
-        let now = ProcessInfo.processInfo.systemUptime
         let bossDown = events.contains { $0.fallenBoss == true }
-        if bossDown { sound.effect("HSCollapse") }
+        for key in HaesolCombatAudio.cues(events) { sound.effect(key) }
         if kinds.contains("sun") || bossDown { pulse(.heavy,strong:true) }
         else if kinds.contains("hurt") { pulse(.rigid) }
         else if !kinds.isDisjoint(with:["sunset","lionClash","awakening","echo"]) { pulse(.medium) }
         else if kinds.contains("draw") { pulse(.light) }
-        if kinds.contains("awakening") { sound.effect("HSAscend") }
-        if now >= nextLayer && !bossDown && !kinds.contains("sun") {
-            let variant = String((events.first?.id ?? 0)%3)
-            var layer:String?
-            if !kinds.isDisjoint(with:["hurt","break","quakeBed","bossImpact","sunset"]) { layer = "HSFracture" }
-            else if !kinds.isDisjoint(with:["crosswind","worldRoll","crescent","lionFlank","ripple"]) { layer = "HSCinder" }
-            else if !kinds.isDisjoint(with:["draw","guardblade","breakout","prismReturn","echo"]) { layer = "HSEdge" }
-            if let layer {
-                sound.effect(layer+variant)
-                nextLayer = now+0.21
+        guard !kinds.contains("sun"), !bossDown else { return }
+        if let run = battle {
+            for key in HaesolSkillAudio.cues(kinds: kinds, forms: run.awakenings, flame: run.hasFlame) {
+                sound.effect(key)
             }
         }
-        if kinds.contains("break") { sound.effect("HSArmor") }
-        else if kinds.contains("kill") { sound.effect("HSCrit") }
-        else if kinds.contains("hit") { sound.effect("HSHit") }
-        // 같은 비도에 묶인 적들은 한 프레임에 들어온다. 지속 피해는 별도 소리를 내지 않는다.
-        let burningKnot = events.contains { $0.kind == "thread" && $0.flame == true }
-        if burningKnot { sound.effect("HSFlameKnot") }
-        if events.contains(where: { $0.kind == "crosswind" && $0.flame == true }) { sound.effect("HSFlameStream") }
-        if kinds.contains("sunset") { sound.effect("HSMeteorImpact") }
-        if kinds.contains("lionRoar") { sound.effect("HSVocalRoar") }
-        else if !kinds.isDisjoint(with: ["lionCharge","lionFlank"]) { sound.effect("HSFlameLion") }
-        if events.contains(where: { $0.kind == "echo" && $0.flame == true }) { sound.effect("HSSolarCut") }
-        else if !kinds.isDisjoint(with: ["draw","echo","duel","smash","crescent","scabbard","breakout"]) { sound.effect("HSSlash") }
-        else if !kinds.isDisjoint(with: ["orbit","twin","ripple","worldRoll"]) { sound.effect("HSOrbit") }
-        else if !kinds.isDisjoint(with: ["knife","pursuit","splitKnife"]) || (kinds.contains("thread") && !burningKnot) { sound.effect("HSKnife") }
-        else if kinds.contains("shutter") { sound.effect("HSStake") }
     }
     func ignite() {
         guard active, archive.battle?.paused == false, battle?.cards.isEmpty == true, battle?.sunReady == true else { aiming = nil; return }
+        let wasBossActive = archive.battle?.stageBossActive == true
         let events = archive.battle?.castSun(at: aiming) ?? []
         aiming = nil; play(events); _ = commit(archive)
+        if wasBossActive && battle?.stageBossActive == false { updateScore() }
     }
     @discardableResult func pause() -> Bool {
         steering = .zero; aiming = nil; sound.quiet()
@@ -376,7 +353,7 @@ final class HaesolOrientation: NSObject, UIApplicationDelegate {
         guard copy.settleBattle(won: won) else { return }
         if commit(copy) {
             steering = .zero; aiming = nil; screen = .report
-            if won { sound.effect("HSReward") }
+            sound.result(won: won)
         }
     }
     func retryFromReport(showBriefing: Bool = false) {

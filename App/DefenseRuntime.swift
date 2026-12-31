@@ -84,7 +84,7 @@ import SwiftUI
         let initial = (session?.elapsed ?? 0) == 0
         let key = initial ? "defense_warm" : session?.contentVersion == 2 ? "defense_v2_resume" : "defense_resume"
         caption = lines[key] ?? "준비되면 이어갈게요."
-        voice.play(key) { [weak self] in DispatchQueue.main.async {
+        voice.play(key, accent: initial ? "HRDefense" : nil, effectVolume: Float(model.effectsVolume)) { [weak self] in DispatchQueue.main.async {
             guard let self, token == self.sequenceID, self.model?.showDefense == true, self.session?.paused == true else { return }
             self.clock?.resume(at: ProcessInfo.processInfo.systemUptime)
             self.session = self.clock?.session

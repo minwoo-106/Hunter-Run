@@ -3,6 +3,7 @@ import Foundation
 
 final class AudioDirector: NSObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
+    private var accentPlayer: AVAudioPlayer?
     private var ownsSession = false
     private var completion: (() -> Void)?
     private var playingID: UUID?
@@ -18,7 +19,7 @@ final class AudioDirector: NSObject, AVAudioPlayerDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(routeChanged(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
     }
     deinit { NotificationCenter.default.removeObserver(self) }
-    func play(_ key: String, completion: (() -> Void)? = nil) {
+    func play(_ key: String, accent: String? = nil, effectVolume: Float = 0, completion: (() -> Void)? = nil) {
         let token = request.begin(), level = volume, shouldDuck = ducking
         if AudioEnvironment.silentUITest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
@@ -49,7 +50,15 @@ final class AudioDirector: NSObject, AVAudioPlayerDelegate {
                 self.completion = completion
                 guard request.valid(token) else { stopCurrent(); return }
                 guard player?.play() == true else { throw AudioFailure.playback }
-                if !request.ready(token) { stopCurrent() }
+                guard request.ready(token) else { stopCurrent(); return }
+                // 짧은 효과는 안내 세션을 공유하며 운동 타이머의 완료 콜백을 건드리지 않는다.
+                if let accent, effectVolume > 0,
+                   let file = Bundle.main.url(forResource: accent, withExtension: "wav"),
+                   let cue = try? AVAudioPlayer(contentsOf: file) {
+                    accentPlayer = cue
+                    cue.volume = effectVolume * 0.46
+                    cue.play()
+                }
             } catch { stopCurrent(); if request.valid(token) { request.cancel(); onFailure?("음성 재생을 시작하지 못했습니다.") } }
         }
     }
@@ -57,6 +66,7 @@ final class AudioDirector: NSObject, AVAudioPlayerDelegate {
     func stop() { request.cancel(); AudioWorker.shared.enqueue { [self] in stopCurrent() } }
     private func stopCurrent() {
         completion = nil; playingID = nil
+        accentPlayer?.stop(); accentPlayer = nil
         player?.stop(); player = nil
         guard ownsSession else { return }; ownsSession = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

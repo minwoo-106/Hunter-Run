@@ -99,7 +99,7 @@ for asset in ['Monster-' + m['id'] for m in world['monsters']] + ['AssociationOf
     assert (catalog / (asset + '.imageset') / 'Contents.json').is_file(), asset
 with wave.open(str(root / 'Resources/Music/association-theme.wav')) as music:
     assert music.getnchannels() == 2 and music.getsampwidth() == 2 and music.getframerate() == 44100
-    assert music.getnframes() == 32 * 44100
+    assert music.getnframes() == 5512192  # 협회 메인 반복곡, 약 125초
 print('Validated three major bosses, 26 monster illustrations, five association stages and lobby music.')
 
 for asset in ['HaesolBefore', 'HaesolHairTie', 'HaesolCurious', 'HaesolBeetle']:
@@ -208,6 +208,34 @@ for key in ['ui-select', 'ui-reward', 'ui-gate']:
     with wave.open(str(root/'Resources/Effects'/(key + '.wav'))) as effect:
         assert effect.getnframes() > 0 and effect.getsampwidth() == 2
 print('Validated 33 story scenes, expression/background references and three effect resources.')
+
+# 보스별 두 기술과 본편·외전의 판정음은 빌드하기 전에 누락과 중복을 확인한다.
+feedback_names = """
+    HSSunCharge HSSunrise HSHit HSCrit HSArmor HSHurt
+    HSHeartbeat HSRevive HSHorde HSFallFang HSFallSteel HSFallFrost
+    HSFallDust HSFallVoid HSFallEmber HSPatrolGuard HSPatrolArrow HSPatrolCrystal
+    HSPatrolBloom HSEliteIn HSMidIn HSCollapse HSFieldCoin HSMagnet
+    HSChest HSBeacon HSFreeze HSAid HSWard HSRelic
+    HSErupt HSRift HSEntrance HSLevel HSDeal HSChoose
+    HSAscend HSReward HSVictory HSRetreat HRRankD HRRankC
+    HRRankB HRRankA HRRankS HRNewGear HREquip HRBond
+    HRReport HRGateFound HRGateIn HRGateClear HREncounter HRTakedown
+    HRRunDone HRDefense
+""".split()
+feedback_names += [f"HSBoss{species}{move}" for species in [15, 31, 47, 63, 79, 95, *range(96, 112)] for move in ("N", "U")]
+feedback_hashes = set()
+for key in feedback_names:
+    path = root / "Resources" / (key + ".wav")
+    with wave.open(str(path)) as cue:
+        assert (cue.getnchannels(), cue.getsampwidth(), cue.getframerate()) == (1, 2, 44100), key
+        samples = cue.readframes(cue.getnframes())
+        assert len(samples) == 2 * cue.getnframes() and any(samples), key
+        digest = hashlib.sha256(samples).digest()
+        assert digest not in feedback_hashes, key + " 중복 효과음"
+        feedback_hashes.add(digest)
+assert len(feedback_hashes) == 100
+print("본편·외전 효과음과 결과 음악 100개 형식·중복 검사 통과")
+
 for name in [f'FacilityBase-{lv}' for lv in [1,2,3]] + ['FacilityBase-Sanctum'] + [f'Facility-{department}-{lv}' for department in ['observation','research','equipment','contracts'] for lv in [1,2,3]]:
     folder = catalog / (name + '.imageset')
     manifest = json.loads((folder / 'Contents.json').read_text(encoding='utf-8'))
