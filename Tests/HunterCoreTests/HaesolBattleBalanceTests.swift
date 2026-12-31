@@ -65,13 +65,13 @@ final class HaesolBattleBalanceTests: XCTestCase {
           battle.castSun(at: boss.position)
         }
         let angle = battle.elapsed * 1.13
-        let goal = center.offset(124 * cos(angle), 124 * sin(angle))
+        // 숙련자 검증은 모든 난도에서 적을 피하고 보스가 이동하면 교전 위치를 따라간다.
+        let anchor = battle.enemies.first { $0.kind == "boss" }?.position ?? center
+        let goal = anchor.offset(124 * cos(angle), 124 * sin(angle))
         let d = max(1, battle.player.distance(to: goal))
-        var steering = HaesolPoint(
+        let preferred = HaesolPoint(
           x: (goal.x - battle.player.x) / d, y: (goal.y - battle.player.y) / d)
-        if difficulty == 2 {
-          steering = battle.evadeCrowd(preferred: steering)
-        }
+        let steering = battle.evadeCrowd(preferred: preferred)
         battle.advance(seconds: 0.2, moveX: steering.x, moveY: steering.y)
         peakEnemies = max(peakEnemies, battle.enemies.count)
         if (780..<840).contains(battle.elapsed) {
